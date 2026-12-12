@@ -95,21 +95,27 @@ export class McpManager {
   private isInitializing: boolean = false
 
   private constructor() {
+    const cwdNew = path.join(process.cwd(), 'resumeworkbenchl-mcp.json')
     const cwdRfp = path.join(process.cwd(), 'rfpresponse-mcp.json')
     const cwdWb = path.join(process.cwd(), 'workbench-mcp.json')
+    const userNew = path.join(getUserDataPath(), 'resumeworkbenchl-mcp.json')
     const userRfp = path.join(getUserDataPath(), 'rfpresponse-mcp.json')
     const userWb = path.join(getUserDataPath(), 'workbench-mcp.json')
 
-    if (fs.existsSync(cwdRfp)) {
+    if (fs.existsSync(cwdNew)) {
+      this.configPath = cwdNew
+    } else if (fs.existsSync(cwdRfp)) {
       this.configPath = cwdRfp
     } else if (fs.existsSync(cwdWb)) {
       this.configPath = cwdWb
+    } else if (fs.existsSync(userNew)) {
+      this.configPath = userNew
     } else if (fs.existsSync(userRfp)) {
       this.configPath = userRfp
     } else if (fs.existsSync(userWb)) {
       this.configPath = userWb
     } else {
-      this.configPath = userRfp
+      this.configPath = userNew
     }
     this.ensureConfigFile()
   }

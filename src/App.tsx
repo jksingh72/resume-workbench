@@ -15,9 +15,22 @@ import { BookCommandConfigModal } from './components/BookCommandConfigModal'
 import { NavState, BookSource, AISource, AskAITemplate } from './types/electron'
 import './App.css'
 
-const LAYOUT_STORAGE_KEY = 'rfpresponse_workspace_layout'
-const ASK_AI_TEMPLATES_KEY = 'rfpresponse_ask_ai_templates'
-const ASK_AI_DEFAULT_ID_KEY = 'rfpresponse_ask_ai_default_id'
+const LAYOUT_STORAGE_KEY = 'resumeworkbenchl_workspace_layout'
+const ASK_AI_TEMPLATES_KEY = 'resumeworkbenchl_ask_ai_templates'
+const ASK_AI_DEFAULT_ID_KEY = 'resumeworkbenchl_ask_ai_default_id'
+const ACTION_MODE_KEY = 'resumeworkbenchl:action-mode'
+const ACTION_INSTRUCTIONS_KEY = 'resumeworkbenchl:action-custom-instructions'
+const SOURCE_ZOOMS_KEY = 'resumeworkbenchl_source_zooms'
+
+function getStorageWithFallback(key: string, legacyKey: string): string | null {
+  try {
+    const val = localStorage.getItem(key)
+    if (val !== null) return val
+    return localStorage.getItem(legacyKey)
+  } catch {
+    return null
+  }
+}
 
 interface PersistedLayout {
   activePanes?: Record<PaneId, boolean>
@@ -27,7 +40,7 @@ interface PersistedLayout {
 
 function loadPersistedLayout(): PersistedLayout {
   try {
-    const raw = localStorage.getItem(LAYOUT_STORAGE_KEY)
+    const raw = getStorageWithFallback(LAYOUT_STORAGE_KEY, 'rfpresponse_workspace_layout')
     if (raw) return JSON.parse(raw)
   } catch (_) {}
   return {}
@@ -64,12 +77,14 @@ export const App: React.FC = () => {
   const [isBookDeleteLoginOpen, setIsBookDeleteLoginOpen] = useState<boolean>(false)
   const [isAIDeleteLoginOpen, setIsAIDeleteLoginOpen] = useState<boolean>(false)
 
-  // Book sources are fixed to local folders
+  // Book sources include local workspace folders and the built-in Resume Workbench UI
   const [bookSources, setBookSources] = useState<BookSource[]>([
-    { id: 'local-folder', name: 'RFP Workspace Folder', url: '', isPreset: true, isLocal: true },
+    { id: 'local-folder', name: 'Workspace Folder', url: '', isPreset: true, isLocal: true, isUI: false },
+    { id: 'resume-ui', name: 'UI', url: 'resume-ui://app/index.html', isPreset: true, isLocal: false, isUI: true },
   ])
   const [activeBookSourceId, setActiveBookSourceId] = useState<string>('local-folder')
   const [isBookSourceModalOpen, setIsBookSourceModalOpen] = useState<boolean>(false)
+  const getBookUISelectionRef = useRef<(() => Promise<string>) | null>(null)
 
   // AI Sources
   const [aiSources, setAiSources] = useState<AISource[]>([
@@ -92,7 +107,7 @@ export const App: React.FC = () => {
 
   const [askAITemplates, setAskAITemplates] = useState<AskAITemplate[]>(() => {
     try {
-      const raw = localStorage.getItem(ASK_AI_TEMPLATES_KEY)
+      const raw = getStorageWithFallback(ASK_AI_TEMPLATES_KEY, 'rfpresponse_ask_ai_templates')
       if (raw) {
         const parsed = JSON.parse(raw)
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -111,7 +126,7 @@ export const App: React.FC = () => {
 
   const [defaultAskAITemplateId, setDefaultAskAITemplateId] = useState<string>(() => {
     try {
-      return localStorage.getItem(ASK_AI_DEFAULT_ID_KEY) || 'explain'
+      return getStorageWithFallback(ASK_AI_DEFAULT_ID_KEY, 'rfpresponse_ask_ai_default_id') || 'explain'
     } catch (_) {
       return 'explain'
     }
@@ -141,7 +156,7 @@ export const App: React.FC = () => {
 
   const [actionMode, setActionMode] = useState<boolean>(() => {
     try {
-      return localStorage.getItem('rfpresponse:action-mode') !== 'false'
+      return getStorageWithFallback(ACTION_MODE_KEY, 'rfpresponse:action-mode') !== 'false'
     } catch {
       return true
     }
@@ -149,7 +164,7 @@ export const App: React.FC = () => {
   const [isActivatingAction, setIsActivatingAction] = useState<boolean>(false)
   const [customInstructions, setCustomInstructions] = useState<string>(() => {
     try {
-      return localStorage.getItem('rfpresponse:action-custom-instructions') || ''
+      return getStorageWithFallback(ACTION_INSTRUCTIONS_KEY, 'rfpresponse:action-custom-instructions') || ''
     } catch {
       return ''
     }
@@ -159,7 +174,7 @@ export const App: React.FC = () => {
   // Per-source zoom memory persistence
   const [, setSourceZooms] = useState<Record<string, number>>(() => {
     try {
-      const raw = localStorage.getItem('rfpresponse_source_zooms')
+      const raw = getStorageWithFallback(SOURCE_ZOOMS_KEY, 'rfpresponse_source_zooms')
       if (raw) return JSON.parse(raw)
     } catch (_) {}
     return {}
@@ -172,7 +187,7 @@ export const App: React.FC = () => {
       if (prev[sourceId] === rounded) return prev
       const next = { ...prev, [sourceId]: rounded }
       try {
-        localStorage.setItem('rfpresponse_source_zooms', JSON.stringify(next))
+        localStorage.setItem(SOURCE_ZOOMS_KEY, JSON.stringify(next))
       } catch (_) {}
       return next
     })
@@ -186,7 +201,7 @@ export const App: React.FC = () => {
   const [bookNavState, setBookNavState] = useState<NavState>(() => {
     const rawZooms = (() => {
       try {
-        const raw = localStorage.getItem('rfpresponse_source_zooms')
+        const raw = getStorageWithFallback(SOURCE_ZOOMS_KEY, 'rfpresponse_source_zooms')
         if (raw) return JSON.parse(raw)
       } catch (_) {}
       return {}
@@ -196,7 +211,7 @@ export const App: React.FC = () => {
       canGoForward: false,
       isLoading: false,
       url: '',
-      title: 'RFP Workspace Folder',
+      title: 'Workspace Folder',
       zoomFactor: rawZooms['local-folder'] ?? 1.0,
     }
   })
@@ -204,7 +219,7 @@ export const App: React.FC = () => {
   const [aiNavState, setAiNavState] = useState<NavState>(() => {
     const rawZooms = (() => {
       try {
-        const raw = localStorage.getItem('rfpresponse_source_zooms')
+        const raw = getStorageWithFallback(SOURCE_ZOOMS_KEY, 'rfpresponse_source_zooms')
         if (raw) return JSON.parse(raw)
       } catch (_) {}
       return {}
@@ -353,10 +368,11 @@ export const App: React.FC = () => {
         .getBookSources()
         .then((data) => {
           if (data?.sources && data.sources.length > 0) {
-            const normalized = data.sources.map((s) => ({
-              ...s,
-              isLocal: true,
-            }))
+            const normalized = data.sources.map((s) =>
+              s.isUI || s.id === 'resume-ui'
+                ? { ...s, isUI: true, isLocal: false }
+                : { ...s, isLocal: true, isUI: false }
+            )
             setBookSources(normalized)
             setActiveBookSourceId(data.activeSourceId || normalized[0].id)
           }
@@ -367,7 +383,12 @@ export const App: React.FC = () => {
     const unsubscribeBookSourceChanged = window.electron?.onBookSourceChanged?.((data) => {
       if (data?.activeSourceId) {
         setActiveBookSourceId(data.activeSourceId)
-        showNotification(`📁 Switched Workspace to ${data.activeSource?.name || 'selected folder'}`)
+        const isUI = Boolean(data.activeSource?.isUI || data.activeSourceId === 'resume-ui')
+        showNotification(
+          isUI
+            ? `🧩 Switched BookView to ${data.activeSource?.name || 'UI'}`
+            : `📁 Switched Workspace to ${data.activeSource?.name || 'selected folder'}`
+        )
       }
     })
 
@@ -515,7 +536,11 @@ export const App: React.FC = () => {
   }
 
   const handleSaveBookSources = async (sources: BookSource[], newActiveId?: string): Promise<void> => {
-    const normalized = sources.map((s) => ({ ...s, isLocal: true }))
+    const normalized = sources.map((s) =>
+      s.isUI || s.id === 'resume-ui'
+        ? { ...s, isUI: true, isLocal: false }
+        : { ...s, isLocal: true, isUI: false }
+    )
     setBookSources(normalized)
     const effectiveActiveId = newActiveId || activeBookSourceId
     setActiveBookSourceId(effectiveActiveId)
@@ -569,7 +594,7 @@ export const App: React.FC = () => {
     const next = !actionMode
     setActionMode(next)
     try {
-      localStorage.setItem('rfpresponse:action-mode', String(next))
+      localStorage.setItem(ACTION_MODE_KEY, String(next))
     } catch (_) {}
     setIsActivatingAction(true)
     try {
@@ -589,7 +614,7 @@ export const App: React.FC = () => {
   const handleSaveCustomInstructions = async (inst: string) => {
     setCustomInstructions(inst)
     try {
-      localStorage.setItem('rfpresponse:action-custom-instructions', inst)
+      localStorage.setItem(ACTION_INSTRUCTIONS_KEY, inst)
     } catch (_) {}
     await window.electron?.setActionMode?.({
       enabled: actionMode,
@@ -651,10 +676,16 @@ export const App: React.FC = () => {
     const matchedTemplate = askAITemplates.find((t) => t.id === effectiveKey)
     const effectiveCustomPrompt = customPrompt || matchedTemplate?.prompt
 
-    const rendererSelection =
+    let rendererSelection =
       explicitSelection !== undefined
         ? explicitSelection
         : window.getSelection()?.toString().trim() || ''
+
+    if (!rendererSelection && explicitSelection === undefined && getBookUISelectionRef.current) {
+      try {
+        rendererSelection = (await getBookUISelectionRef.current()) || ''
+      } catch (_) {}
+    }
 
     setIsAskingAI(true)
     try {
@@ -732,13 +763,19 @@ export const App: React.FC = () => {
         askAITemplates.find((t) => t.id === defaultAskAITemplateId)?.name || 'Explain Concept'
       }
       onOpenAskAITemplateModal={() => handleOpenAskAITemplateModal('manage')}
-      onShowNativeMenu={() =>
+      onShowNativeMenu={async () => {
+        let sel = window.getSelection()?.toString().trim() || ''
+        if (!sel && getBookUISelectionRef.current) {
+          try {
+            sel = (await getBookUISelectionRef.current()) || ''
+          } catch (_) {}
+        }
         window.electron?.showAskAIMenu({
           templates: askAITemplates,
           defaultTemplateId: defaultAskAITemplateId,
-          rendererSelection: window.getSelection()?.toString().trim() || '',
+          rendererSelection: sel,
         })
-      }
+      }}
       onClipToNote={() => {}}
       bookSources={bookSources}
       activeBookSourceId={activeBookSourceId}
@@ -747,6 +784,7 @@ export const App: React.FC = () => {
       isAskingAI={isAskingAI}
       onOpenDeleteLogin={handleOpenBookDeleteLogin}
       onNotify={showNotification}
+      getUISelectionRef={getBookUISelectionRef}
     />
   )
 
@@ -775,7 +813,7 @@ export const App: React.FC = () => {
   )
 
   return (
-    <div className="workbench-app rfpresponse-app">
+    <div className="workbench-app resumeworkbenchl-app">
       <Header
         splitRatio={splitRatio}
         onSetSplitRatio={(ratio) => {

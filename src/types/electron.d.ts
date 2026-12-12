@@ -5,6 +5,35 @@ export interface Bounds {
   height: number
 }
 
+import type {
+  AiRunRequest,
+  AiRunResponse,
+  ExportResumeRequest,
+  ExportResumeResponse,
+  PickedDocumentResult,
+  ResumeWorkbenchData,
+  StorageStatus,
+} from '../../shared/resumeTypes'
+
+export interface ResumeElectronAPI {
+  loadAll: () => Promise<{ data: ResumeWorkbenchData; status: StorageStatus }>
+  saveAll: (data: ResumeWorkbenchData) => Promise<{ data: ResumeWorkbenchData; status: StorageStatus }>
+  resetSeed: () => Promise<{ data: ResumeWorkbenchData; status: StorageStatus }>
+  getDbStatus: () => Promise<StorageStatus>
+  testMongo: (params: { uri: string; dbName: string }) => Promise<{ success: boolean; message: string; collections?: string[] }>
+  syncMongo: () => Promise<{ success: boolean; status: StorageStatus; error?: string }>
+  pickFiles: (options?: { multiple?: boolean; title?: string }) => Promise<{
+    success: boolean
+    canceled?: boolean
+    files: PickedDocumentResult[]
+    errors?: string[]
+    error?: string
+  }>
+  exportResume: (req: ExportResumeRequest) => Promise<ExportResumeResponse>
+  runAi: (req: AiRunRequest) => Promise<AiRunResponse>
+  pullChatViewResponse: () => Promise<{ success: boolean; rawText?: string; parsedJson?: any; error?: string }>
+}
+
 export interface NavState {
   canGoBack: boolean
   canGoForward: boolean
@@ -194,6 +223,7 @@ export interface ElectronAPI {
   saveBookCommandConfig?: (config: BookCommandPromptOverrides) => Promise<BookCommandConfigState & { success: boolean; error?: string }>
   resetBookCommandConfig?: () => Promise<BookCommandConfigState & { success: boolean; error?: string }>
   onOpenBookCommandsModal?: (callback: () => void) => () => void
+  resume?: ResumeElectronAPI
 }
 
 export type BookCommandCategory = 'summarize' | 'explain' | 'general'
@@ -322,6 +352,7 @@ export interface BookSource {
   url: string
   isPreset?: boolean
   isLocal?: boolean
+  isUI?: boolean
 }
 
 export interface BookSourceSettings {

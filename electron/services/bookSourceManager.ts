@@ -1,59 +1,64 @@
 import { app } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs'
+import {
+  BookSource,
+  BookSourceSettings,
+  DEFAULT_BOOK_SOURCES,
+  RESUME_UI_SOURCE_ID,
+  RESUME_UI_URL,
+  isUIBookSource,
+  normalizeLoadedBookSources,
+  normalizeSavedBookSources,
+} from './bookSourceHelpers'
 
-export interface BookSource {
-  id: string
-  name: string
-  url: string
-  isPreset?: boolean
-  isLocal?: boolean
+export type { BookSource, BookSourceSettings }
+export {
+  DEFAULT_BOOK_SOURCES,
+  RESUME_UI_SOURCE_ID,
+  RESUME_UI_URL,
+  isUIBookSource,
+  normalizeLoadedBookSources,
+  normalizeSavedBookSources,
 }
-
-export interface BookSourceSettings {
-  sources: BookSource[]
-  activeSourceId: string
-  zoomLevels?: Record<string, number>
-}
-
-export const DEFAULT_BOOK_SOURCES: BookSource[] = [
-  {
-    id: 'local-folder',
-    name: 'RFP Workspace Folder',
-    url: '',
-    isPreset: true,
-    isLocal: true,
-  },
-]
 
 export class BookSourceManager {
   private configPath: string
+  private documentsPath: string
   private data: BookSourceSettings
 
-  constructor() {
-    this.configPath = path.join(app.getPath('userData'), 'rfpresponse-book-sources.json')
+  constructor(options?: { configPath?: string; documentsPath?: string }) {
+    this.configPath = options?.configPath || path.join(app.getPath('userData'), 'resumeworkbenchl-book-sources.json')
+    this.documentsPath = options?.documentsPath || app.getPath('documents')
     this.data = this.loadConfig()
   }
 
   private loadConfig(): BookSourceSettings {
     try {
-      if (fs.existsSync(this.configPath)) {
-        const raw = fs.readFileSync(this.configPath, 'utf-8')
+      const legacyPath = path.join(path.dirname(this.configPath), 'rfpresponse-book-sources.json')
+      const readPath = fs.existsSync(this.configPath)
+        ? this.configPath
+        : fs.existsSync(legacyPath)
+          ? legacyPath
+          : null
+      if (readPath) {
+        const raw = fs.readFileSync(readPath, 'utf-8')
         const parsed = JSON.parse(raw)
         if (Array.isArray(parsed.sources) && parsed.sources.length > 0) {
-          const validated = parsed.sources.map((s: BookSource) => ({
-            ...s,
-            isLocal: true,
-            url: s.url && fs.existsSync(s.url) ? s.url : app.getPath('documents'),
-          }))
+          const validated = normalizeLoadedBookSources(parsed.sources, this.documentsPath)
           const activeSourceId =
             validated.find((s: BookSource) => s.id === parsed.activeSourceId)?.id || validated[0].id
 
-          return {
+          const migrated: BookSourceSettings = {
             sources: validated,
             activeSourceId,
             zoomLevels: parsed.zoomLevels && typeof parsed.zoomLevels === 'object' ? parsed.zoomLevels : {},
           }
+          if (validated.length !== parsed.sources.length) {
+            this.data = migrated
+            this.saveConfig()
+          }
+          return migrated
         }
       }
     } catch (err) {
@@ -61,15 +66,16 @@ export class BookSourceManager {
     }
 
     const defaultSettings: BookSourceSettings = {
-      sources: [
-        {
-          id: 'local-folder',
-          name: 'RFP Workspace Folder',
-          url: app.getPath('documents'),
-          isPreset: true,
-          isLocal: true,
-        },
-      ],
+      sources: DEFAULT_BOOK_SOURCES.map((preset) =>
+        preset.isUI
+          ? { ...preset }
+          : {
+              ...preset,
+              url: preset.url || this.documentsPath,
+              isLocal: true,
+              isUI: false,
+            }
+      ),
       activeSourceId: 'local-folder',
       zoomLevels: {},
     }
@@ -121,48 +127,7 @@ export class BookSourceManager {
   }
 
   public saveSources(sources: BookSource[], activeSourceId?: string): BookSourceSettings {
-    // Preserve presets
-    const presetMap = new Map(DEFAULT_BOOK_SOURCES.map((p) => [p.id, p]))
-
-    const validated: BookSource[] = []
-    const seenIds = new Set<string>()
-
-    for (const s of sources) {
-      if (!s.id || seenIds.has(s.id)) continue
-      seenIds.add(s.id)
-
-      if (presetMap.has(s.id)) {
-        const preset = presetMap.get(s.id)!
-        validated.push({
-          ...preset,
-          name: s.name?.trim() || preset.name,
-          url: s.url?.trim() || preset.url || app.getPath('documents'),
-          isLocal: true,
-          isPreset: true,
-        })
-      } else {
-        const cleanName = s.name?.trim() || 'Custom Folder'
-        const cleanUrl = s.url?.trim() || app.getPath('documents')
-        validated.push({
-          id: s.id,
-          name: cleanName,
-          url: cleanUrl,
-          isPreset: false,
-          isLocal: true,
-        })
-      }
-    }
-
-    // Ensure all presets are present
-    for (const preset of DEFAULT_BOOK_SOURCES) {
-      if (!seenIds.has(preset.id)) {
-        validated.push({
-          ...preset,
-          url: preset.url || app.getPath('documents'),
-          isLocal: true,
-        })
-      }
-    }
+    const validated = normalizeSavedBookSources(sources, this.documentsPath)
 
     const newActiveId =
       (activeSourceId && validated.some((s) => s.id === activeSourceId)

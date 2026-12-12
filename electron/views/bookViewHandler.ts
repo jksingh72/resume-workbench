@@ -210,6 +210,7 @@ export class BookViewHandler {
 
   private isWebSource(source?: BookSource): boolean {
     if (!source) return false
+    if (source.isUI || source.id === 'resume-ui') return false
     if (source.isLocal || source.id === 'local-books' || source.id === 'local') return false
     return source.url.startsWith('http://') || source.url.startsWith('https://')
   }
@@ -242,12 +243,13 @@ export class BookViewHandler {
   private sendLocalNavState() {
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       const zoom = this.bookSourceManager.getZoom(this.currentSourceId)
+      const isUI = this.currentSourceId === 'resume-ui'
       this.mainWindow.webContents.send('workbench:nav-state', 'book', {
         canGoBack: false,
         canGoForward: false,
         isLoading: false,
-        url: 'workbench://local-books',
-        title: 'Workbench Local Books',
+        url: isUI ? 'resume-ui://app/index.html' : 'workbench://local-books',
+        title: isUI ? 'Resume Workbench UI' : 'Workbench Local Books',
         zoomFactor: zoom,
       })
     }

@@ -587,3 +587,12 @@
     font-size: 22px;
   }
 }
+
+/* Embedded desktop BookView mode (?embedded=1) */
+body.is-embedded .review-bar {
+  display: none !important;
+}
+
+body.is-embedded .main-content {
+  padding-bottom: 32px;
+}

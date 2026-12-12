@@ -7,7 +7,8 @@ import {
   Pencil,
   Check,
   Folder,
-  FolderOpen
+  FolderOpen,
+  LayoutDashboard
 } from 'lucide-react'
 import { BookSource } from '../types/electron'
 
@@ -36,16 +37,38 @@ export const BookSourceModal: React.FC<BookSourceModalProps> = ({
     if (!hasDefault && list.length === 0) {
       list.push({
         id: 'local-folder',
-        name: 'RFP Workspace Folder',
+        name: 'Workspace Folder',
         url: '',
         isPreset: true,
         isLocal: true,
+        isUI: false,
       })
     }
-    return list.map((s) => ({
-      ...s,
-      isLocal: true,
-    }))
+    if (!list.some((s) => s.isUI || s.id === 'resume-ui')) {
+      list.push({
+        id: 'resume-ui',
+        name: 'UI',
+        url: 'resume-ui://app/index.html',
+        isPreset: true,
+        isLocal: false,
+        isUI: true,
+      })
+    }
+    return list.map((s) =>
+      s.isUI || s.id === 'resume-ui'
+        ? {
+            ...s,
+            isPreset: true,
+            isLocal: false,
+            isUI: true,
+            url: 'resume-ui://app/index.html',
+          }
+        : {
+            ...s,
+            isLocal: true,
+            isUI: false,
+          }
+    )
   }, [sources])
 
   const [newName, setNewName] = useState('')
@@ -218,7 +241,7 @@ export const BookSourceModal: React.FC<BookSourceModalProps> = ({
         <div className="wb-modal-header">
           <div className="header-title-group">
             <Folder className="wb-modal-icon text-cyan" size={20} />
-            <h3>Configure Workspace & RFP Folders</h3>
+            <h3>Configure Workspace Sources & Folders</h3>
           </div>
           <button className="wb-modal-close-btn" onClick={onClose} title="Close">
             <X size={18} />
@@ -227,7 +250,7 @@ export const BookSourceModal: React.FC<BookSourceModalProps> = ({
 
         <div className="wb-modal-body">
           <p className="wb-modal-description">
-            Manage local folders for RFP tenders, contract documents, proposals, and reference material.
+            Manage local folders and the built-in Resume Workbench UI for resumes, documents, and reference material.
           </p>
 
           {errorMsg && <div className="wb-modal-error">{errorMsg}</div>}
@@ -237,6 +260,7 @@ export const BookSourceModal: React.FC<BookSourceModalProps> = ({
             {displaySources.map((source) => {
               const isActive = source.id === activeSourceId
               const isEditing = editingId === source.id
+              const isUI = Boolean(source.isUI || source.id === 'resume-ui')
 
               return (
                 <div
@@ -305,15 +329,25 @@ export const BookSourceModal: React.FC<BookSourceModalProps> = ({
                   ) : (
                     <>
                       <div className="source-info" onClick={() => onSelectSource(source.id)}>
-                        <Folder size={18} className="source-icon text-cyan" />
+                        {isUI ? (
+                          <LayoutDashboard size={18} className="source-icon text-emerald" />
+                        ) : (
+                          <Folder size={18} className="source-icon text-cyan" />
+                        )}
                         <div className="source-meta">
                           <span className="source-name">
                             {source.name}
                             {isActive && <span className="active-badge">Active</span>}
-                            {source.isPreset && <span className="preset-badge">Default</span>}
+                            {isUI ? (
+                              <span className="preset-badge">Built-in App UI</span>
+                            ) : (
+                              source.isPreset && <span className="preset-badge">Default</span>
+                            )}
                           </span>
                           <span className="source-url" title={source.url}>
-                            {source.url || '(Documents Directory)'}
+                            {isUI
+                              ? 'Embedded Resume Workbench Screens'
+                              : source.url || '(Documents Directory)'}
                           </span>
                         </div>
                       </div>
@@ -324,21 +358,23 @@ export const BookSourceModal: React.FC<BookSourceModalProps> = ({
                             type="button"
                             className="select-source-btn"
                             onClick={() => onSelectSource(source.id)}
-                            title="Switch to this folder"
+                            title={isUI ? 'Switch to Resume Workbench UI' : 'Switch to this folder'}
                           >
                             <CheckCircle2 size={16} />
                             <span>Select</span>
                           </button>
                         )}
-                        <button
-                          type="button"
-                          className="edit-source-btn"
-                          onClick={() => handleStartEdit(source)}
-                          title="Edit folder"
-                        >
-                          <Pencil size={15} />
-                        </button>
-                        {!source.isPreset && (
+                        {!isUI && (
+                          <button
+                            type="button"
+                            className="edit-source-btn"
+                            onClick={() => handleStartEdit(source)}
+                            title="Edit folder"
+                          >
+                            <Pencil size={15} />
+                          </button>
+                        )}
+                        {!source.isPreset && !isUI && (
                           <button
                             type="button"
                             className="delete-source-btn"

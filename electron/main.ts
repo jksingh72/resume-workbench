@@ -24,6 +24,10 @@ import {
 import { BookCommandConfigManager } from './services/bookCommandConfigManager'
 import { PromptRegistryService } from './services/promptRegistryService'
 import { Logger } from './services/logger'
+import { ResumeDbService } from './services/resumeDbService'
+import { extractTextFromFile, writeExportedResume } from './services/resumeDocService'
+import { runHybridAi, parseStructuredJsonFromAi } from './services/resumeAiService'
+import type { AiRunRequest, ExportResumeRequest, ResumeWorkbenchData } from '../shared/resumeTypes'
 
 process.on('uncaughtException', (err) => {
   Logger.error('Process', 'Uncaught Exception in Electron Main Process', err)
@@ -43,10 +47,21 @@ const BINARY_EXTENSIONS = new Set([
   'ttf', 'otf', 'woff', 'woff2', 'eot'
 ])
 
-// Register custom protocol scheme for local files (PDFs, images) before app is ready
+// Register custom protocol schemes before app is ready
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'local-file',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      bypassCSP: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+  {
+    scheme: 'resume-ui',
     privileges: {
       standard: true,
       secure: true,
@@ -89,7 +104,7 @@ app.commandLine.appendSwitch('disable-features', 'WebAuthenticationUseNativeWinA
 const gotTheLock = app.requestSingleInstanceLock()
 if (!gotTheLock) {
   Logger.warn('Main', 'Secondary instance attempted to launch and was terminated to prevent partition locking.')
-  console.warn('[RFP Response] Another instance is already running. Exiting secondary process immediately.')
+  console.warn('[Resume Workbench] Another instance is already running. Exiting secondary process immediately.')
   app.quit()
   process.exit(0)
 } else {
@@ -98,7 +113,7 @@ if (!gotTheLock) {
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore()
       mainWindow.focus()
-      mainWindow.webContents.send('workbench:notify', '⚠️ RFP Response is already running in this window.')
+      mainWindow.webContents.send('workbench:notify', '⚠️ Resume Workbench is already running in this window.')
     }
   })
 }
@@ -121,6 +136,7 @@ let bookHandler: BookViewHandler | null = null
 let aiHandler: AIViewHandler | null = null
 let sessionManager: SessionManager | null = null
 let layoutManager: LayoutManager | null = null
+let resumeDbService: ResumeDbService | null = null
 
 function getPreloadPath(): string {
   const preloadCjs = path.join(__dirname, 'preload.cjs')
@@ -132,9 +148,44 @@ function getPreloadPath(): string {
   return preloadJs
 }
 
+function migrateLegacyUserData() {
+  try {
+    const currentUserData = app.getPath('userData')
+    const legacyUserData = path.join(path.dirname(currentUserData), 'rfpresponse')
+    if (path.resolve(legacyUserData) === path.resolve(currentUserData) || !fs.existsSync(legacyUserData)) {
+      return
+    }
+    fs.mkdirSync(currentUserData, { recursive: true })
+
+    const fileMappings: Array<[string, string]> = [
+      ['rfpresponse-book-sources.json', 'resumeworkbenchl-book-sources.json'],
+      ['rfpresponse-settings.json', 'resumeworkbenchl-settings.json'],
+      ['rfpresponse-mcp.json', 'resumeworkbenchl-mcp.json'],
+      ['resume-workbench-data.json', 'resume-workbench-data.json'],
+      ['workbench-ai-sources.json', 'workbench-ai-sources.json'],
+      ['workbench-book-commands.json', 'workbench-book-commands.json'],
+    ]
+
+    for (const [srcName, dstName] of fileMappings) {
+      const src = path.join(legacyUserData, srcName)
+      const dst = path.join(currentUserData, dstName)
+      if (fs.existsSync(src) && !fs.existsSync(dst)) {
+        try {
+          fs.copyFileSync(src, dst)
+        } catch (err) {
+          console.warn(`[Resume Workbench] Failed migrating ${srcName}:`, err)
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[Resume Workbench] Legacy userData migration skipped:', err)
+  }
+}
+
 function createWindow() {
+  migrateLegacyUserData()
   const preloadPath = getPreloadPath()
-  console.log('[RFP Response] Starting main window with preload:', preloadPath)
+  console.log('[Resume Workbench] Starting main window with preload:', preloadPath)
 
   mainWindow = new BrowserWindow({
     width: 1440,
@@ -142,7 +193,7 @@ function createWindow() {
     minWidth: 900,
     minHeight: 600,
     show: false,
-    title: 'RFP Response | Documents & AI',
+    title: 'Resume Workbench | Documents & AI',
     backgroundColor: '#0b0f17',
     webPreferences: {
       preload: preloadPath,
@@ -222,6 +273,7 @@ function createWindow() {
   aiHandler = new AIViewHandler(mainWindow, aiSourceManager)
   sessionManager = new SessionManager(bookHandler, aiHandler)
   layoutManager = new LayoutManager(mainWindow, bookHandler, aiHandler)
+  resumeDbService = new ResumeDbService(path.join(app.getPath('userData'), 'resume-workbench-data.json'))
   ActionDispatcher.getInstance().setMainWindow(mainWindow)
   ActionDispatcher.getInstance().setAIHandler(aiHandler)
   ActionDispatcher.getInstance().setBookHandler(bookHandler)
@@ -282,7 +334,7 @@ function setupApplicationMenu() {
           },
         },
         { type: 'separator' },
-        { role: 'quit', label: 'Exit RFP Response' },
+        { role: 'quit', label: 'Exit Resume Workbench' },
       ],
     },
     {
@@ -1535,7 +1587,7 @@ function registerIpcHandlers() {
     const active = bookSourceManager.getActiveSource()
 
     const menuTemplate: Electron.MenuItemConstructorOptions[] = [
-      { label: 'Reading Platform:', enabled: false },
+      { label: 'BookView Source:', enabled: false },
       { type: 'separator' },
       ...data.sources.map((s) => ({
         label: s.name,
@@ -1552,7 +1604,7 @@ function registerIpcHandlers() {
       })),
       { type: 'separator' },
       {
-        label: '⚙️ Configure Book Sites...',
+        label: '⚙️ Configure Workspace Sources...',
         click: () => {
           mainWindow!.webContents.send('workbench:open-book-source-modal')
         },
@@ -2293,6 +2345,133 @@ function registerIpcHandlers() {
       return { success: false, error: err?.message || 'Failed to get system roots', roots: [] }
     }
   })
+
+  // ==================== Native Resume Workbench IPC APIs ====================
+  const ensureResumeDb = () => {
+    if (!resumeDbService) {
+      resumeDbService = new ResumeDbService(path.join(app.getPath('userData'), 'resume-workbench-data.json'))
+    }
+    return resumeDbService
+  }
+
+  ipcMain.handle('resume:load-all', async () => {
+    return ensureResumeDb().loadAll()
+  })
+
+  ipcMain.handle('resume:save-all', async (_, data: ResumeWorkbenchData) => {
+    return ensureResumeDb().saveAll(data)
+  })
+
+  ipcMain.handle('resume:reset-seed', async () => {
+    return ensureResumeDb().resetToSeed()
+  })
+
+  ipcMain.handle('resume:db-status', async () => {
+    return ensureResumeDb().getStatus()
+  })
+
+  ipcMain.handle('resume:test-mongo', async (_, params: { uri: string; dbName: string }) => {
+    return ensureResumeDb().testMongoConnection(params?.uri || '', params?.dbName || 'resume_workbench')
+  })
+
+  ipcMain.handle('resume:sync-mongo', async () => {
+    return ensureResumeDb().syncLocalToMongo()
+  })
+
+  ipcMain.handle('resume:pick-files', async (_, options?: { multiple?: boolean; title?: string }) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return { success: false, files: [] }
+    try {
+      const properties: Array<'openFile' | 'multiSelections'> = ['openFile']
+      if (options?.multiple !== false) properties.push('multiSelections')
+
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: options?.title || 'Select Resume / Document Files',
+        properties,
+        filters: [
+          { name: 'Documents', extensions: ['pdf', 'docx', 'md', 'txt', 'html', 'json'] },
+          { name: 'All Files', extensions: ['*'] },
+        ],
+      })
+
+      if (result.canceled || !result.filePaths.length) {
+        return { success: true, canceled: true, files: [] }
+      }
+
+      const parsedFiles = []
+      const errors: string[] = []
+      for (const fp of result.filePaths) {
+        try {
+          parsedFiles.push(await extractTextFromFile(fp))
+        } catch (err: any) {
+          errors.push(`${path.basename(fp)}: ${err?.message || 'parse failed'}`)
+        }
+      }
+      return { success: true, canceled: false, files: parsedFiles, errors }
+    } catch (err: any) {
+      return { success: false, files: [], error: err?.message || 'File picker failed' }
+    }
+  })
+
+  ipcMain.handle('resume:export-resume', async (_, req: ExportResumeRequest) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return { success: false, error: 'Window unavailable' }
+    try {
+      const ext = req.format === 'docx' ? 'docx' : 'html'
+      const baseFolder = req.exportFolder && fs.existsSync(req.exportFolder)
+        ? req.exportFolder
+        : app.getPath('documents')
+      const safeName = (req.defaultFileName || `Hylifen_Resume.${ext}`).replace(/[<>:"/\\|?*]+/g, '_')
+      const defaultPath = path.join(baseFolder, safeName.endsWith(`.${ext}`) ? safeName : `${safeName}.${ext}`)
+
+      const saveRes = await dialog.showSaveDialog(mainWindow, {
+        title: req.format === 'docx' ? 'Export Resume as Word (.docx)' : 'Export Print-Ready Resume (.html)',
+        defaultPath,
+        filters:
+          req.format === 'docx'
+            ? [{ name: 'Word Document (*.docx)', extensions: ['docx'] }]
+            : [{ name: 'HTML Document (*.html)', extensions: ['html'] }],
+      })
+
+      if (saveRes.canceled || !saveRes.filePath) {
+        return { success: false, canceled: true }
+      }
+
+      const writtenPath = await writeExportedResume(req, saveRes.filePath)
+      shell.showItemInFolder(writtenPath)
+      return { success: true, filePath: writtenPath }
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Resume export failed' }
+    }
+  })
+
+  ipcMain.handle('resume:run-ai', async (_, req: AiRunRequest) => {
+    const db = ensureResumeDb()
+    const { data } = await db.loadAll()
+    return runHybridAi(data.config, req, async (fullPrompt: string) => {
+      if (!aiHandler) {
+        return { success: false, error: 'ChatView handler is unavailable.' }
+      }
+      const res = await aiHandler.doAskAI('raw', undefined, async () => fullPrompt)
+      return { success: Boolean(res?.success), error: res?.error }
+    })
+  })
+
+  ipcMain.handle('resume:pull-chatview', async () => {
+    if (!aiHandler) return { success: false, error: 'ChatView handler is unavailable.' }
+    try {
+      const res = await aiHandler.extractLastResponse()
+      const rawText = (res?.response || res?.fullMarkdown || '').trim()
+      if (!rawText) {
+        return { success: false, error: 'No recent response found in ChatView.' }
+      }
+      return {
+        success: true,
+        rawText,
+        parsedJson: parseStructuredJsonFromAi(rawText),
+      }
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Failed to read ChatView response.' }
+    }
+  })
 }
 
 app.on('web-contents-created', (_event, contents) => {
@@ -2337,11 +2516,68 @@ app.whenReady().then(() => {
       return new Response('File not found', { status: 404 })
     }
   })
+
+  const RESUME_UI_MIME_TYPES: Record<string, string> = {
+    '.html': 'text/html; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.js': 'application/javascript; charset=utf-8',
+    '.mjs': 'application/javascript; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.ico': 'image/x-icon',
+    '.woff': 'font/woff',
+    '.woff2': 'font/woff2',
+  }
+
+  protocol.handle('resume-ui', async (request) => {
+    try {
+      const devDir = path.join(process.env.APP_ROOT!, 'ui-prototype', 'mock')
+      const prodDir = path.join(RENDERER_DIST, 'mock-ui')
+      const baseDir = VITE_DEV_SERVER_URL && fs.existsSync(devDir) ? devDir : prodDir
+      const resolvedBase = path.resolve(baseDir)
+
+      const parsedUrl = new URL(request.url)
+      let relPath = decodeURIComponent(parsedUrl.pathname || '/').replace(/^\/+/, '')
+      if (!relPath || relPath.endsWith('/')) {
+        relPath = path.join(relPath, 'index.html')
+      }
+
+      const targetPath = path.resolve(resolvedBase, relPath)
+      if (targetPath !== resolvedBase && !targetPath.startsWith(resolvedBase + path.sep)) {
+        return new Response('Forbidden', { status: 403 })
+      }
+      if (!fs.existsSync(targetPath) || fs.statSync(targetPath).isDirectory()) {
+        return new Response('Not Found', { status: 404 })
+      }
+
+      const response = await net.fetch(pathToFileURL(targetPath).toString())
+      const ext = path.extname(targetPath).toLowerCase()
+      const headers = new Headers(response.headers)
+      if (RESUME_UI_MIME_TYPES[ext]) {
+        headers.set('Content-Type', RESUME_UI_MIME_TYPES[ext])
+      }
+      headers.set('Cache-Control', 'no-cache')
+      return new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
+      })
+    } catch (err: any) {
+      console.error('[Protocol] resume-ui error:', err)
+      return new Response('Internal Server Error', { status: 500 })
+    }
+  })
+
   createWindow()
 })
 
 app.on('before-quit', async () => {
   McpManager.getInstance().shutdown().catch(() => {})
+  resumeDbService?.close().catch(() => {})
 })
 
 app.on('window-all-closed', () => {

@@ -1,22 +1,22 @@
 {
-  "name": "rfpresponse",
+  "name": "resumeworkbenchl",
   "version": "0.0.1",
-  "description": "Desktop workbench for RFP responses, document analysis, and AI synthesis",
+  "description": "Desktop workbench for resume authoring, experience datasets, and AI synthesis",
   "main": "dist-electron/main.js",
   "type": "module",
   "scripts": {
     "start": "electron .",
     "dev": "vite",
     "build": "tsc && vite build",
-    "test": "node --import tsx --test --test-force-exit test/actions.test.ts test/official_docs.test.ts test/bookBridgeActions.test.ts",
+    "test": "node --import tsx --test --test-force-exit test/actions.test.ts test/official_docs.test.ts test/bookBridgeActions.test.ts test/bookSourceManager.test.ts test/resumeServices.test.ts",
     "preview": "vite preview",
     "package:win": "npm run build && electron-builder --win",
     "package:portable": "npm run build && electron-builder --win portable",
     "package:mac": "npm run build && electron-builder --mac"
   },
   "build": {
-    "appId": "com.rfpresponse.desktop",
-    "productName": "RFP Response",
+    "appId": "com.resumeworkbenchl.desktop",
+    "productName": "Resume Workbench",
     "directories": {
       "output": "Releases/Release v0.01"
     },
@@ -37,7 +37,7 @@
       ]
     },
     "portable": {
-      "artifactName": "RfpResponse.exe"
+      "artifactName": "ResumeWorkbench.exe"
     },
     "mac": {
       "target": [
@@ -51,7 +51,7 @@
         }
       ],
       "category": "public.app-category.productivity",
-      "artifactName": "RfpResponse-mac-${arch}.zip"
+      "artifactName": "ResumeWorkbench-mac-${arch}.zip"
     }
   },
   "dependencies": {
@@ -72,6 +72,7 @@
     "lucide-react": "^1.16.0",
     "mammoth": "^1.13.0",
     "marked": "^18.0.14",
+    "mongodb": "^7.10.0",
     "pdf-parse": "^2.4.5",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

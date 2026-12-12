@@ -42,7 +42,7 @@ export const Header: React.FC<HeaderProps> = ({
             <span className="icon-oreilly-dot" title="Bookview" />
             <span className="icon-chatgpt-dot" title="Chatview" />
           </div>
-          <span className="brand-name">RFP Response</span>
+          <span className="brand-name">Resume Workbench</span>
         </div>
 
         <div className="status-pill" title={`Active panes: ${activeCount} of 2`}>

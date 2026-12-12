@@ -176,6 +176,13 @@
 
   function renderReviewBar(activeScreen) {
     const bar = document.getElementById('review-bar');
+    if (!bar) return;
+    if (RW.isEmbedded) {
+      bar.hidden = true;
+      bar.innerHTML = '';
+      return;
+    }
+    bar.hidden = false;
     const st = RW.store.get();
     const meta = RW.SCREEN_META[activeScreen];
 

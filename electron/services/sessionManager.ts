@@ -25,14 +25,20 @@ export class SessionManager {
     this.bookHandler = bookHandler
     this.aiHandler = aiHandler
     this.noteHandler = noteHandler
-    this.settingsPath = path.join(app.getPath('userData'), 'rfpresponse-settings.json')
+    this.settingsPath = path.join(app.getPath('userData'), 'resumeworkbenchl-settings.json')
     this.settings = this.loadSettings()
   }
 
   private loadSettings(): SessionSettings {
     try {
-      if (fs.existsSync(this.settingsPath)) {
-        const data = JSON.parse(fs.readFileSync(this.settingsPath, 'utf-8'))
+      const legacyPath = path.join(app.getPath('userData'), 'rfpresponse-settings.json')
+      const sourcePath = fs.existsSync(this.settingsPath)
+        ? this.settingsPath
+        : fs.existsSync(legacyPath)
+          ? legacyPath
+          : null
+      if (sourcePath) {
+        const data = JSON.parse(fs.readFileSync(sourcePath, 'utf-8'))
         return {
           storeBookCredentials: typeof data.storeBookCredentials === 'boolean' ? data.storeBookCredentials : true,
           storeAICredentials: typeof data.storeAICredentials === 'boolean' ? data.storeAICredentials : true,

@@ -20,6 +20,7 @@ import {
   BookMarked,
   Settings2,
   Folder,
+  LayoutDashboard,
   Zap,
   Power,
   Terminal,
@@ -342,8 +343,14 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
 
   const isLocalNote = isLocalFolder
 
+  const isUIBook =
+    isBook &&
+    (Boolean(activeSource.isUI) ||
+      activeSource.id === 'resume-ui')
+
   const isLocalBook =
     isBook &&
+    !isUIBook &&
     (!!activeSource.isLocal ||
       activeSource.id === 'local-books' ||
       activeSource.id === 'local' ||
@@ -372,9 +379,15 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
                   onOpenBookSourceModal?.()
                 }
               }}
-              title="Click to switch reading platform (O'Reilly, Kindle, Local Books, etc.)"
+              title="Click to switch BookView source (Local Workspace Folder or Resume Workbench UI)"
             >
-              {isLocalBook ? <Folder size={13} className="text-cyan" /> : <BookOpen size={13} />}
+              {isUIBook ? (
+                <LayoutDashboard size={13} className="text-emerald" />
+              ) : isLocalBook ? (
+                <Folder size={13} className="text-cyan" />
+              ) : (
+                <BookOpen size={13} />
+              )}
               <span className="tag-label" title={activeSource.name}>{activeSource.name}</span>
               <ChevronDown size={11} className="selector-chevron" />
             </button>
@@ -382,7 +395,7 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
             <button
               className="configure-sources-quick-btn"
               onClick={onOpenBookSourceModal}
-              title="Configure Book Sites (Add, edit, remove book websites)"
+              title="Configure BookView Sources (Manage local workspace folders and UI)"
             >
               <Settings2 size={12} className="config-icon" />
               <span className="config-btn-label">Configure</span>
@@ -855,17 +868,21 @@ export const PaneToolbar: React.FC<PaneToolbarProps> = ({
           <div
             className="book-status-badge"
             title={
-              isLocalBook
-                ? 'Workbench Local Books'
-                : `Connected to ${activeSource.name}`
+              isUIBook
+                ? 'Embedded Resume Workbench UI'
+                : isLocalBook
+                  ? 'Workbench Local Books'
+                  : `Connected to ${activeSource.name}`
             }
           >
             <span
               className={`book-active-indicator ${
-                isLocalBook ? 'indicator-local' : 'indicator-cloud'
+                isUIBook ? 'indicator-cloud' : isLocalBook ? 'indicator-local' : 'indicator-cloud'
               }`}
             />
-            <span className="status-badge-text">{isLocalBook ? 'Local Books' : 'Connected'}</span>
+            <span className="status-badge-text">
+              {isUIBook ? 'Resume UI' : isLocalBook ? 'Local Books' : 'Connected'}
+            </span>
           </div>
         )}
 

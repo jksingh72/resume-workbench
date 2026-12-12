@@ -4,6 +4,9 @@
 
   let currentHash = '#/c01';
   let revertingHash = false;
+  let historyStack = [];
+  let historyIdx = -1;
+  let steppingHistory = false;
 
   function parseHash(hash) {
     const cleaned = (hash || '#/c01').replace(/^#\/?/, '');
@@ -55,6 +58,13 @@
     RW.store.save();
 
     currentHash = global.location.hash || `#/${parsed.screen}`;
+    if (steppingHistory) {
+      steppingHistory = false;
+    } else if (historyIdx < 0 || historyStack[historyIdx] !== currentHash) {
+      historyStack = historyStack.slice(0, historyIdx + 1);
+      historyStack.push(currentHash);
+      historyIdx = historyStack.length - 1;
+    }
     RW.shell.render(parsed.screen, parsed.params);
 
     const main = document.getElementById('main-content');
@@ -72,6 +82,9 @@
     if (!parsed.params.jump) {
       main.scrollTop = 0;
       window.scrollTo({ top: 0, behavior: 'instant' });
+    }
+    if (RW.bridge && typeof RW.bridge.notifyNavState === 'function') {
+      RW.bridge.notifyNavState();
     }
   }
 
@@ -132,10 +145,38 @@
     renderCurrent();
   }
 
+  function canGoBack() {
+    return historyIdx > 0;
+  }
+
+  function canGoForward() {
+    return historyIdx >= 0 && historyIdx < historyStack.length - 1;
+  }
+
+  function back() {
+    if (!canGoBack()) return false;
+    steppingHistory = true;
+    historyIdx -= 1;
+    global.location.hash = historyStack[historyIdx];
+    return true;
+  }
+
+  function forward() {
+    if (!canGoForward()) return false;
+    steppingHistory = true;
+    historyIdx += 1;
+    global.location.hash = historyStack[historyIdx];
+    return true;
+  }
+
   RW.router = {
     parseHash,
     buildHash,
     go,
+    back,
+    forward,
+    canGoBack,
+    canGoForward,
     refresh: renderCurrent,
     current() {
       return parseHash(global.location.hash || '#/c01');

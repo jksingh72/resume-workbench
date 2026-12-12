@@ -386,4 +386,18 @@ contextBridge.exposeInMainWorld('electron', {
       ipcRenderer.removeListener('workbench:open-book-commands-modal', listener)
     }
   },
+
+  // Native Resume Workbench APIs
+  resume: {
+    loadAll: () => ipcRenderer.invoke('resume:load-all'),
+    saveAll: (data: any) => ipcRenderer.invoke('resume:save-all', data),
+    resetSeed: () => ipcRenderer.invoke('resume:reset-seed'),
+    getDbStatus: () => ipcRenderer.invoke('resume:db-status'),
+    testMongo: (params: { uri: string; dbName: string }) => ipcRenderer.invoke('resume:test-mongo', params),
+    syncMongo: () => ipcRenderer.invoke('resume:sync-mongo'),
+    pickFiles: (options?: { multiple?: boolean; title?: string }) => ipcRenderer.invoke('resume:pick-files', options),
+    exportResume: (req: any) => ipcRenderer.invoke('resume:export-resume', req),
+    runAi: (req: any) => ipcRenderer.invoke('resume:run-ai', req),
+    pullChatViewResponse: () => ipcRenderer.invoke('resume:pull-chatview'),
+  },
 })
