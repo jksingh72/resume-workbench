@@ -1,0 +1,64 @@
+# Dependencies
+node_modules/
+
+# Production, Electron & Build outputs
+dist/
+dist-electron/
+build/
+release/
+Releases/
+out/
+*.tsbuildinfo
+coverage/
+
+# Tool & bundler caches
+.vite/
+.cache/
+.eslintcache
+
+# Environment, secrets & credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*credentials*.json
+*service-account*.json
+
+# Local databases & runtime data
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+data/db/
+.playwright-mcp/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Local agent / assistant config
+CLAUDE.md
+.gemini/
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+*~
+
+# OS generated files
+.DS_Store
+Thumbs.db
+Desktop.ini

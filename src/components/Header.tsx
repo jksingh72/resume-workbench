@@ -1,0 +1,174 @@
+import React from 'react'
+import {
+  BookOpen,
+  Bot,
+  Check,
+  ArrowLeftRight,
+  Sparkles,
+  Columns2,
+  Server
+} from 'lucide-react'
+
+export type PaneId = 'book' | 'ai'
+
+interface HeaderProps {
+  splitRatio: number
+  onSetSplitRatio: (ratio: number) => void
+  onSwapPanes: () => void
+  isSwapped: boolean
+  notification: string | null
+  activePanes: Record<PaneId, boolean>
+  onTogglePane: (pane: PaneId) => void
+  onOpenMcpModal?: () => void
+}
+
+export const Header: React.FC<HeaderProps> = ({
+  splitRatio,
+  onSetSplitRatio,
+  onSwapPanes,
+  isSwapped,
+  notification,
+  activePanes,
+  onTogglePane,
+  onOpenMcpModal,
+}) => {
+  const activeCount = Object.values(activePanes).filter(Boolean).length
+
+  return (
+    <header className="app-header">
+      <div className="header-left">
+        <div className="logo-badge">
+          <div className="logo-icons">
+            <span className="icon-oreilly-dot" title="Bookview" />
+            <span className="icon-chatgpt-dot" title="Chatview" />
+          </div>
+          <span className="brand-name">RFP Response</span>
+        </div>
+
+        <div className="status-pill" title={`Active panes: ${activeCount} of 2`}>
+          <span className="dot active" />
+          <span>Dual View</span>
+        </div>
+
+        {notification && (
+          <div className="notification-banner">
+            <Sparkles size={13} className="accent-icon" />
+            <span>{notification}</span>
+          </div>
+        )}
+      </div>
+
+      <div className="header-center">
+        <div className="header-controls">
+          {/* Pane Selector Toggles */}
+          <div className="pane-selector-group">
+            <span className="group-label">Panes:</span>
+            <button
+              type="button"
+              className={`pane-chip ${activePanes.book ? 'active' : ''} ${activePanes.book && activeCount <= 1 ? 'locked' : ''}`}
+              onClick={() => onTogglePane('book')}
+              title={
+                activePanes.book && activeCount <= 1
+                  ? 'At least 1 pane must remain visible'
+                  : activePanes.book
+                  ? 'Click to hide Bookview'
+                  : 'Click to show Bookview'
+              }
+            >
+              <BookOpen size={12} />
+              <span>Book</span>
+              {activePanes.book && <Check size={11} className="chip-check" />}
+            </button>
+
+            <button
+              type="button"
+              className={`pane-chip ${activePanes.ai ? 'active' : ''} ${activePanes.ai && activeCount <= 1 ? 'locked' : ''}`}
+              onClick={() => onTogglePane('ai')}
+              title={
+                activePanes.ai && activeCount <= 1
+                  ? 'At least 1 pane must remain visible'
+                  : activePanes.ai
+                  ? 'Click to hide Chatview'
+                  : 'Click to show Chatview'
+              }
+            >
+              <Bot size={12} />
+              <span>Chat</span>
+              {activePanes.ai && <Check size={11} className="chip-check" />}
+            </button>
+          </div>
+
+          {/* Column Width Split Presets */}
+          <div className="ratio-presets">
+            <button
+              type="button"
+              className={`preset-btn ${Math.round(splitRatio) === 60 ? 'active' : ''}`}
+              onClick={() => onSetSplitRatio(60)}
+              title="Ratio: 60% Left / 40% Right"
+            >
+              <Columns2 size={13} />
+              <span>60 : 40</span>
+            </button>
+
+            <button
+              type="button"
+              className={`preset-btn ${Math.round(splitRatio) === 50 ? 'active' : ''}`}
+              onClick={() => onSetSplitRatio(50)}
+              title="Ratio: 50% Left / 50% Right"
+            >
+              <span>50 : 50</span>
+            </button>
+
+            <button
+              type="button"
+              className={`preset-btn ${Math.round(splitRatio) === 70 ? 'active' : ''}`}
+              onClick={() => onSetSplitRatio(70)}
+              title="Ratio: 70% Left / 30% Right"
+            >
+              <span>70 : 30</span>
+            </button>
+
+            <button
+              type="button"
+              className={`preset-btn ${Math.round(splitRatio) === 40 ? 'active' : ''}`}
+              onClick={() => onSetSplitRatio(40)}
+              title="Ratio: 40% Left / 60% Right"
+            >
+              <span>40 : 60</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="header-right">
+        {onOpenMcpModal && (
+          <button
+            type="button"
+            className="action-icon-btn mcp-header-btn"
+            onClick={onOpenMcpModal}
+            title="Manage & Discover MCP Servers (Ctrl+Shift+M)"
+          >
+            <Server size={13} />
+            <span className="btn-label">MCP</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          className={`action-icon-btn ${isSwapped ? 'swapped' : ''}`}
+          onClick={onSwapPanes}
+          title="Swap Left / Right Panes"
+        >
+          <ArrowLeftRight size={14} />
+          <span className="btn-label">Swap</span>
+        </button>
+
+        <div className="quick-tip" title="Highlight text in Bookview and click 'Ask AI' or press Ctrl+Shift+A">
+          <span className="tip-kbd">Ctrl+Shift+A</span>
+          <span className="tip-text">Ask AI</span>
+        </div>
+      </div>
+    </header>
+  )
+}
+export default Header

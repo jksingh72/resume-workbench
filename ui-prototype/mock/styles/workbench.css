@@ -1,0 +1,118 @@
+/* C07 Three-Panel Resume Refinement Workbench (~24% / ~48% / ~28%) */
+.workbench-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  margin-bottom: 12px;
+}
+
+.workbench-drawer-controls {
+  display: none;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.workbench-grid {
+  display: grid;
+  grid-template-columns: 24% minmax(0, 1fr) 28%;
+  gap: 14px;
+  align-items: start;
+}
+
+.wb-panel {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.wb-panel-header {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: #fbfdff;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+
+.wb-panel-body {
+  padding: 12px;
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+.wb-center-canvas {
+  background: var(--bg-subtle);
+  padding: 16px;
+  max-height: 72vh;
+  overflow: auto;
+}
+
+/* C10 Side-by-side compare */
+.compare-sticky-bar {
+  position: sticky;
+  top: var(--header-h);
+  z-index: 15;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  box-shadow: var(--shadow-sm);
+}
+
+.compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.compare-pane {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.compare-pane-head {
+  position: sticky;
+  top: 0;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
+  padding: 10px 14px;
+  font-weight: 700;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* Narrow desktop / tablet / mobile adaptation for C07 */
+@media (max-width: 1180px) {
+  .workbench-drawer-controls {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .workbench-grid {
+    grid-template-columns: 1fr;
+  }
+  .wb-panel-left:not(.is-drawer-open),
+  .wb-panel-right:not(.is-drawer-open) {
+    display: none;
+  }
+  .compare-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Resume Workbench — Interactive UI Prototype</title>
+  <link rel="stylesheet" href="./styles/tokens.css" />
+  <link rel="stylesheet" href="./styles/layout.css" />
+  <link rel="stylesheet" href="./styles/components.css" />
+  <link rel="stylesheet" href="./styles/workbench.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div id="app-shell" class="app-shell">
+    <header id="top-bar" class="top-bar" role="banner"></header>
+
+    <div class="shell-body">
+      <aside id="module-sidebar" class="module-sidebar" aria-label="Module menu"></aside>
+      <div id="sidebar-scrim" class="sidebar-scrim" hidden></div>
+
+      <main id="main-content" class="main-content" tabindex="-1"></main>
+    </div>
+
+    <aside id="review-bar" class="review-bar" aria-label="Prototype design review controls"></aside>
+  </div>
+
+  <!-- Native modal dialog host (uses showModal() per modern web standards) -->
+  <dialog id="app-dialog" class="app-dialog" aria-labelledby="app-dialog-title"></dialog>
+
+  <div id="toast-root" class="toast-root" role="status" aria-live="polite"></div>
+  <div id="sr-announcer" class="visually-hidden" aria-live="polite"></div>
+
+  <script defer src="./js/seed.js"></script>
+  <script defer src="./js/store.js"></script>
+  <script defer src="./js/ui.js"></script>
+  <script defer src="./js/router.js"></script>
+  <script defer src="./js/screens/admin.js"></script>
+  <script defer src="./js/screens/data-setup.js"></script>
+  <script defer src="./js/screens/creation.js"></script>
+  <script defer src="./js/shell.js"></script>
+  <script defer src="./js/app.js"></script>
+</body>
+</html>
