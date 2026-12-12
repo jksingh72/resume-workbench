@@ -45,7 +45,7 @@ export const BookPane: React.FC<BookPaneProps> = ({
 }) => {
   const currentSource = bookSources.find((s) => s.id === activeBookSourceId) || bookSources[0] || {
     id: 'local-folder',
-    name: 'Workspace Folder',
+    name: 'Resume Workspace Folder',
     url: '',
     isLocal: true,
     isUI: false,

@@ -21,7 +21,7 @@ export const RESUME_UI_URL = 'resume-ui://app/index.html'
 export const DEFAULT_BOOK_SOURCES: BookSource[] = [
   {
     id: 'local-folder',
-    name: 'Workspace Folder',
+    name: 'Resume Workspace Folder',
     url: '',
     isPreset: true,
     isLocal: true,
@@ -63,8 +63,14 @@ export function normalizeLoadedBookSources(
         isUI: true,
       })
     } else {
+      const upgradedName =
+        s.id === 'local-folder' &&
+        (!s.name || s.name === 'RFP Workspace Folder' || s.name === 'Workspace Folder')
+          ? 'Resume Workspace Folder'
+          : s.name
       validated.push({
         ...s,
+        name: upgradedName,
         isLocal: true,
         isUI: false,
         url: s.url && pathExists(s.url) ? s.url : documentsPath,

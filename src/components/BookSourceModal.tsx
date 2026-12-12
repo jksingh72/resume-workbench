@@ -37,7 +37,7 @@ export const BookSourceModal: React.FC<BookSourceModalProps> = ({
     if (!hasDefault && list.length === 0) {
       list.push({
         id: 'local-folder',
-        name: 'Workspace Folder',
+        name: 'Resume Workspace Folder',
         url: '',
         isPreset: true,
         isLocal: true,

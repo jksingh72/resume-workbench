@@ -23,15 +23,16 @@ describe('BookSource UI preset & migration helpers', () => {
     assert.equal(uiPreset.isPreset, true)
   })
 
-  test('normalizeLoadedBookSources migrates legacy local-only config by appending UI preset without clobbering custom folders', () => {
+  test('normalizeLoadedBookSources migrates legacy local-only config by appending UI preset and upgrading default folder name', () => {
     const legacy = [
-      { id: 'local-folder', name: 'Workspace Folder', url: '/work/docs', isPreset: true, isLocal: true },
+      { id: 'local-folder', name: 'RFP Workspace Folder', url: '/work/docs', isPreset: true, isLocal: true },
       { id: 'folder-1', name: 'My Resumes', url: '/work/resumes', isPreset: false, isLocal: true },
     ]
     const existing = new Set(['/work/docs', '/work/resumes'])
     const result = normalizeLoadedBookSources(legacy, '/home/user/Documents', (p) => existing.has(p))
 
     assert.equal(result.length, 3)
+    assert.equal(result[0].name, 'Resume Workspace Folder')
     assert.equal(result[0].url, '/work/docs')
     assert.equal(result[1].url, '/work/resumes')
     const ui = result.find((s) => s.id === RESUME_UI_SOURCE_ID)

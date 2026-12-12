@@ -54,7 +54,10 @@ export class BookSourceManager {
             activeSourceId,
             zoomLevels: parsed.zoomLevels && typeof parsed.zoomLevels === 'object' ? parsed.zoomLevels : {},
           }
-          if (validated.length !== parsed.sources.length) {
+          if (
+            validated.length !== parsed.sources.length ||
+            JSON.stringify(validated) !== JSON.stringify(parsed.sources)
+          ) {
             this.data = migrated
             this.saveConfig()
           }

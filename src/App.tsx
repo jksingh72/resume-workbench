@@ -79,7 +79,7 @@ export const App: React.FC = () => {
 
   // Book sources include local workspace folders and the built-in Resume Workbench UI
   const [bookSources, setBookSources] = useState<BookSource[]>([
-    { id: 'local-folder', name: 'Workspace Folder', url: '', isPreset: true, isLocal: true, isUI: false },
+    { id: 'local-folder', name: 'Resume Workspace Folder', url: '', isPreset: true, isLocal: true, isUI: false },
     { id: 'resume-ui', name: 'UI', url: 'resume-ui://app/index.html', isPreset: true, isLocal: false, isUI: true },
   ])
   const [activeBookSourceId, setActiveBookSourceId] = useState<string>('local-folder')
@@ -211,7 +211,7 @@ export const App: React.FC = () => {
       canGoForward: false,
       isLoading: false,
       url: '',
-      title: 'Workspace Folder',
+      title: 'Resume Workspace Folder',
       zoomFactor: rawZooms['local-folder'] ?? 1.0,
     }
   })
