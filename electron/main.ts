@@ -27,7 +27,20 @@ import { Logger } from './services/logger'
 import { ResumeDbService } from './services/resumeDbService'
 import { extractTextFromFile, writeExportedResume } from './services/resumeDocService'
 import { runHybridAi, parseStructuredJsonFromAi } from './services/resumeAiService'
-import type { AiRunRequest, ExportResumeRequest, ResumeWorkbenchData } from '../shared/resumeTypes'
+import {
+  copyFileToStorageFolder,
+  deleteInstructionFromFolder,
+  loadInstructionsFromFolder,
+  saveInstructionToFolder,
+  syncInstructionsToFolder,
+} from './services/resumeInstructionStore'
+import { listSubdirectories } from './services/resumeFolderService'
+import type {
+  AiInstruction,
+  AiRunRequest,
+  ExportResumeRequest,
+  ResumeWorkbenchData,
+} from '../shared/resumeTypes'
 
 process.on('uncaughtException', (err) => {
   Logger.error('Process', 'Uncaught Exception in Electron Main Process', err)
@@ -1718,9 +1731,9 @@ function registerIpcHandlers() {
   ipcMain.handle('workbench:select-folder', async (_, defaultPath?: string) => {
     if (!mainWindow) return null
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: 'Select Folder for Local Explorer',
+      title: 'Select Folder',
       defaultPath: defaultPath && fs.existsSync(defaultPath) ? defaultPath : app.getPath('documents'),
-      properties: ['openDirectory', 'createDirectory'],
+      properties: ['openDirectory', 'createDirectory', 'showHiddenFiles'],
     })
     if (result.canceled || result.filePaths.length === 0) {
       return null
@@ -2370,28 +2383,125 @@ function registerIpcHandlers() {
     return ensureResumeDb().getStatus()
   })
 
-  ipcMain.handle('resume:test-mongo', async (_, params: { uri: string; dbName: string }) => {
-    return ensureResumeDb().testMongoConnection(params?.uri || '', params?.dbName || 'resume_workbench')
+  ipcMain.handle('resume:check-db', async (_, customFolder?: string) => {
+    return ensureResumeDb().checkHealth(customFolder)
   })
 
-  ipcMain.handle('resume:sync-mongo', async () => {
-    return ensureResumeDb().syncLocalToMongo()
+  ipcMain.handle('resume:compact-db', async () => {
+    return ensureResumeDb().compactAll()
   })
 
-  ipcMain.handle('resume:pick-files', async (_, options?: { multiple?: boolean; title?: string }) => {
-    if (!mainWindow || mainWindow.isDestroyed()) return { success: false, files: [] }
+  ipcMain.handle('resume:backup-db', async () => {
+    return ensureResumeDb().backupNow()
+  })
+
+  ipcMain.handle(
+    'resume:save-instruction-file',
+    async (_, params: { folderPath: string; instruction: AiInstruction; previousFileName?: string }) => {
+      try {
+        const saved = saveInstructionToFolder(params.folderPath, params.instruction, params.previousFileName)
+        return { success: true, instruction: saved }
+      } catch (err: any) {
+        return { success: false, error: err?.message || 'Failed to save instruction file.' }
+      }
+    }
+  )
+
+  ipcMain.handle(
+    'resume:delete-instruction-file',
+    async (_, params: { folderPath: string; fileName: string }) => {
+      try {
+        const deleted = deleteInstructionFromFolder(params.folderPath, params.fileName)
+        return { success: true, deleted }
+      } catch (err: any) {
+        return { success: false, error: err?.message || 'Failed to delete instruction file.' }
+      }
+    }
+  )
+
+  ipcMain.handle('resume:load-instructions-folder', async (_, folderPath: string) => {
     try {
-      const properties: Array<'openFile' | 'multiSelections'> = ['openFile']
-      if (options?.multiple !== false) properties.push('multiSelections')
+      const instructions = loadInstructionsFromFolder(folderPath)
+      return { success: true, instructions }
+    } catch (err: any) {
+      return { success: false, instructions: [], error: err?.message || 'Failed to read instructions folder.' }
+    }
+  })
 
-      const result = await dialog.showOpenDialog(mainWindow, {
-        title: options?.title || 'Select Resume / Document Files',
-        properties,
-        filters: [
-          { name: 'Documents', extensions: ['pdf', 'docx', 'md', 'txt', 'html', 'json'] },
-          { name: 'All Files', extensions: ['*'] },
-        ],
-      })
+  ipcMain.handle(
+    'resume:sync-instructions-folder',
+    async (_, params: { folderPath: string; instructions: AiInstruction[] }) => {
+      try {
+        const instructions = syncInstructionsToFolder(params.folderPath, params.instructions || [])
+        return { success: true, instructions }
+      } catch (err: any) {
+        return { success: false, instructions: [], error: err?.message || 'Failed to export instructions to folder.' }
+      }
+    }
+  )
+
+  ipcMain.handle('resume:ensure-folder', async (_, folderPath: string) => {
+    try {
+      const clean = (folderPath || '').trim()
+      if (!clean) return { success: false, error: 'Folder path is empty.' }
+      fs.mkdirSync(clean, { recursive: true })
+      return { success: true, folderPath: clean }
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Failed to create folder.' }
+    }
+  })
+
+  ipcMain.handle('resume:list-dirs', async (_, params?: { dirPath?: string; showHidden?: boolean }) => {
+    return listSubdirectories(params?.dirPath, params?.showHidden !== false)
+  })
+
+  ipcMain.handle('resume:open-folder', async (_, folderPath: string) => {
+    try {
+      const clean = (folderPath || '').trim()
+      if (!clean) return { success: false, error: 'Folder path is empty.' }
+      fs.mkdirSync(clean, { recursive: true })
+      const errMsg = await shell.openPath(clean)
+      if (errMsg) return { success: false, error: errMsg }
+      return { success: true }
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Failed to open folder.' }
+    }
+  })
+
+  ipcMain.handle(
+    'resume:copy-to-folder',
+    async (_, params: { sourcePath: string; targetFolder: string }) => {
+      try {
+        const res = copyFileToStorageFolder(params.sourcePath, params.targetFolder)
+        return { success: true, ...res }
+      } catch (err: any) {
+        return { success: false, error: err?.message || 'Failed to copy file to storage folder.' }
+      }
+    }
+  )
+
+  ipcMain.handle(
+    'resume:pick-files',
+    async (_, options?: { multiple?: boolean; title?: string; fileKind?: 'documents' | 'word'; defaultPath?: string }) => {
+      if (!mainWindow || mainWindow.isDestroyed()) return { success: false, files: [] }
+      try {
+        const properties: Array<'openFile' | 'multiSelections' | 'showHiddenFiles'> = ['openFile', 'showHiddenFiles']
+        if (options?.multiple !== false) properties.push('multiSelections')
+
+        const filters =
+          options?.fileKind === 'word'
+            ? [{ name: 'Word Documents (*.docx, *.doc)', extensions: ['docx', 'doc'] }]
+            : [
+                { name: 'Documents', extensions: ['pdf', 'docx', 'doc', 'md', 'txt', 'html', 'json'] },
+                { name: 'All Files', extensions: ['*'] },
+              ]
+
+        const result = await dialog.showOpenDialog(mainWindow, {
+          title: options?.title || (options?.fileKind === 'word' ? 'Select Word Resume Template' : 'Select Resume / Document Files'),
+          defaultPath: options?.defaultPath && fs.existsSync(options.defaultPath) ? options.defaultPath : undefined,
+          properties,
+          filters,
+        })
 
       if (result.canceled || !result.filePaths.length) {
         return { success: true, canceled: true, files: [] }

@@ -9,6 +9,7 @@ import {
   GitBranch,
   CheckCircle2,
   Trash2,
+  ExternalLink,
 } from 'lucide-react'
 import { useResumeWorkbench } from '../ResumeWorkbenchContext'
 import type {
@@ -81,17 +82,30 @@ export const CreationModule: React.FC = () => {
     }
     const res = await window.electron.resume.pickFiles({
       multiple: false,
+      defaultPath: data.config.jobsFolder || data.config.baseFolder || undefined,
       title: 'Upload Job Description (.pdf, .docx, .md, .txt)',
     })
     if (!res?.success || res.canceled || !res.files.length) return
     const f = res.files[0]
-    const cleanName = f.fileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ')
+    let storedPath = f.filePath
+    let storedFileName = f.fileName
+    if (data.config.jobsFolder && window.electron?.resume?.copyFileToFolder) {
+      const copyRes = await window.electron.resume.copyFileToFolder({
+        sourcePath: f.filePath,
+        targetFolder: data.config.jobsFolder,
+      })
+      if (copyRes?.success && copyRes.filePath) {
+        storedPath = copyRes.filePath
+        storedFileName = copyRes.fileName || storedFileName
+      }
+    }
+    const cleanName = storedFileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ')
     const newJob: JobOpportunity = {
       id: `JOB-${Date.now().toString().slice(-4)}`,
       company: cleanName.split(' ')[0] || 'Target Company',
       title: cleanName || 'Target Role',
-      jdFileName: f.fileName,
-      jdFilePath: f.filePath,
+      jdFileName: storedFileName,
+      jdFilePath: storedPath,
       jdText: f.text,
       addedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
       versions: [],
@@ -99,7 +113,7 @@ export const CreationModule: React.FC = () => {
     }
     updateData((prev) => ({ ...prev, jobs: [newJob, ...prev.jobs] }))
     setActiveJobId(newJob.id)
-    notify(`Imported Job Description from "${f.fileName}".`)
+    notify(`Imported Job Description "${storedFileName}" into jobs.db.`)
   }
 
   const handleCreatePastedJob = () => {
@@ -135,8 +149,8 @@ export const CreationModule: React.FC = () => {
       score: Math.max(0, Math.min(100, Number(parsed.score) || 75)),
       recommendation:
         parsed.recommendation === 'Strong Fit' ||
-        parsed.recommendation === 'Moderate Fit' ||
-        parsed.recommendation === 'Stretch'
+          parsed.recommendation === 'Moderate Fit' ||
+          parsed.recommendation === 'Stretch'
           ? parsed.recommendation
           : 'Moderate Fit',
       analyzedAt: now,
@@ -220,10 +234,10 @@ export const CreationModule: React.FC = () => {
       jobs: prev.jobs.map((j) =>
         j.id === activeJob.id
           ? {
-              ...j,
-              versions: [...j.versions, newVer],
-              finalVersionId: j.finalVersionId || newVer.id,
-            }
+            ...j,
+            versions: [...j.versions, newVer],
+            finalVersionId: j.finalVersionId || newVer.id,
+          }
           : j
       ),
     }))
@@ -235,7 +249,7 @@ export const CreationModule: React.FC = () => {
 
   const runGenerateResume = async (modeOverride?: 'api' | 'chatview') => {
     if (!activeJob || !window.electron?.resume?.runAi) return
-    const defaultTpl = data.templates.find((t) => t.isDefault) || data.templates[0]
+    const activeTpl = data.templates.find((t) => t.active) || data.templates[0]
     const inst =
       data.instructions.find((i) => i.active && i.category === 'Resume Generation') || {
         name: 'Resume Generator',
@@ -244,7 +258,10 @@ export const CreationModule: React.FC = () => {
 
     const userPrompt = [
       `Target Job: ${activeJob.company} — ${activeJob.title}`,
-      defaultTpl ? `Template Section Order: ${defaultTpl.sectionsOrder.join(', ')}` : '',
+      activeTpl
+        ? `Active Word Template: ${activeTpl.logicalName} (${activeTpl.fileName})${activeTpl.sectionsOrder?.length ? ' · Sections: ' + activeTpl.sectionsOrder.join(', ') : ''
+        }`
+        : '',
       `\nJob Description:\n${activeJob.jdText}`,
       `\nMaster Experience Dataset:\n${JSON.stringify(data.masterDataset, null, 2)}`,
     ].join('\n')
@@ -281,23 +298,23 @@ export const CreationModule: React.FC = () => {
     const baseSections: ResumeSectionContent[] = sourceVer
       ? sourceVer.sections.map((s) => ({ ...s }))
       : [
-          {
-            id: 's-sum',
-            title: 'Professional Summary',
-            body: data.masterDataset.candidate.summary || '',
-          },
-          ...data.masterDataset.collections.map((c, idx) => ({
-            id: `s-${idx + 1}`,
-            title: c.title,
-            body: c.items
-              .map(
-                (it) =>
-                  `**${it.title}${it.subtitle ? ' — ' + it.subtitle : ''}${it.period ? ' (' + it.period + ')' : ''}**\n` +
-                  (it.bullets || []).filter(Boolean).map((b) => `- ${b}`).join('\n')
-              )
-              .join('\n\n'),
-          })),
-        ]
+        {
+          id: 's-sum',
+          title: 'Professional Summary',
+          body: data.masterDataset.candidate.summary || '',
+        },
+        ...data.masterDataset.collections.map((c, idx) => ({
+          id: `s-${idx + 1}`,
+          title: c.title,
+          body: c.items
+            .map(
+              (it) =>
+                `**${it.title}${it.subtitle ? ' — ' + it.subtitle : ''}${it.period ? ' (' + it.period + ')' : ''}**\n` +
+                (it.bullets || []).filter(Boolean).map((b) => `- ${b}`).join('\n')
+            )
+            .join('\n\n'),
+        })),
+      ]
 
     const newVer: ResumeVersion = {
       id: `V${nextNum}`,
@@ -398,13 +415,25 @@ export const CreationModule: React.FC = () => {
           <div className="rw-section-title-row">
             <span className="rw-step-num is-blue">1</span>
             <h2 className="rw-section-title">Job Opportunities</h2>
+            <span className="rw-badge rw-badge-blue">NeDB · jobs.db</span>
             {activeJob && (
-              <span className="rw-badge rw-badge-blue">
+              <span className="rw-badge rw-badge-emerald">
                 Active: {activeJob.company} — {activeJob.title}
               </span>
             )}
           </div>
           <div className="rw-section-actions">
+            {data.config.jobsFolder && (
+              <button
+                type="button"
+                className="rw-btn"
+                onClick={() => window.electron?.resume?.openFolderInExplorer?.(data.config.jobsFolder)}
+                title={data.config.jobsFolder}
+              >
+                <ExternalLink size={13} />
+                <span>Open Jobs Folder</span>
+              </button>
+            )}
             <button type="button" className="rw-btn" onClick={handleUploadJdFile}>
               <Upload size={13} />
               <span>Upload JD</span>
@@ -801,13 +830,13 @@ export const CreationModule: React.FC = () => {
                           jobs: prev.jobs.map((j) =>
                             j.id === activeJob.id
                               ? {
-                                  ...j,
-                                  versions: j.versions.map((v) =>
-                                    v.id === activeVersion.id
-                                      ? { ...v, sections: [...v.sections, newSec] }
-                                      : v
-                                  ),
-                                }
+                                ...j,
+                                versions: j.versions.map((v) =>
+                                  v.id === activeVersion.id
+                                    ? { ...v, sections: [...v.sections, newSec] }
+                                    : v
+                                ),
+                              }
                               : j
                           ),
                         }))
@@ -846,18 +875,18 @@ export const CreationModule: React.FC = () => {
                               jobs: prev.jobs.map((j) =>
                                 j.id === activeJob.id
                                   ? {
-                                      ...j,
-                                      versions: j.versions.map((v) =>
-                                        v.id === activeVersion.id
-                                          ? {
-                                              ...v,
-                                              sections: v.sections.map((s) =>
-                                                s.id === activeSection.id ? { ...s, title: e.target.value } : s
-                                              ),
-                                            }
-                                          : v
-                                      ),
-                                    }
+                                    ...j,
+                                    versions: j.versions.map((v) =>
+                                      v.id === activeVersion.id
+                                        ? {
+                                          ...v,
+                                          sections: v.sections.map((s) =>
+                                            s.id === activeSection.id ? { ...s, title: e.target.value } : s
+                                          ),
+                                        }
+                                        : v
+                                    ),
+                                  }
                                   : j
                               ),
                             }))
@@ -876,18 +905,18 @@ export const CreationModule: React.FC = () => {
                               jobs: prev.jobs.map((j) =>
                                 j.id === activeJob.id
                                   ? {
-                                      ...j,
-                                      versions: j.versions.map((v) =>
-                                        v.id === activeVersion.id
-                                          ? {
-                                              ...v,
-                                              sections: v.sections.map((s) =>
-                                                s.id === activeSection.id ? { ...s, body: e.target.value } : s
-                                              ),
-                                            }
-                                          : v
-                                      ),
-                                    }
+                                    ...j,
+                                    versions: j.versions.map((v) =>
+                                      v.id === activeVersion.id
+                                        ? {
+                                          ...v,
+                                          sections: v.sections.map((s) =>
+                                            s.id === activeSection.id ? { ...s, body: e.target.value } : s
+                                          ),
+                                        }
+                                        : v
+                                    ),
+                                  }
                                   : j
                               ),
                             }))

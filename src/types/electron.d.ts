@@ -6,8 +6,10 @@ export interface Bounds {
 }
 
 import type {
+  AiInstruction,
   AiRunRequest,
   AiRunResponse,
+  DbHealthResult,
   ExportResumeRequest,
   ExportResumeResponse,
   PickedDocumentResult,
@@ -20,9 +22,46 @@ export interface ResumeElectronAPI {
   saveAll: (data: ResumeWorkbenchData) => Promise<{ data: ResumeWorkbenchData; status: StorageStatus }>
   resetSeed: () => Promise<{ data: ResumeWorkbenchData; status: StorageStatus }>
   getDbStatus: () => Promise<StorageStatus>
-  testMongo: (params: { uri: string; dbName: string }) => Promise<{ success: boolean; message: string; collections?: string[] }>
-  syncMongo: () => Promise<{ success: boolean; status: StorageStatus; error?: string }>
-  pickFiles: (options?: { multiple?: boolean; title?: string }) => Promise<{
+  checkDb: (customFolder?: string) => Promise<DbHealthResult>
+  compactDb: () => Promise<{ success: boolean; message: string }>
+  backupDb: () => Promise<{ success: boolean; backupPath?: string; error?: string }>
+  saveInstructionFile: (params: {
+    folderPath: string
+    instruction: AiInstruction
+    previousFileName?: string
+  }) => Promise<{ success: boolean; instruction?: AiInstruction; error?: string }>
+  deleteInstructionFile: (params: {
+    folderPath: string
+    fileName: string
+  }) => Promise<{ success: boolean; deleted?: boolean; error?: string }>
+  loadInstructionsFromFolder: (folderPath: string) => Promise<{
+    success: boolean
+    instructions: AiInstruction[]
+    error?: string
+  }>
+  syncInstructionsToFolder: (params: {
+    folderPath: string
+    instructions: AiInstruction[]
+  }) => Promise<{ success: boolean; instructions: AiInstruction[]; error?: string }>
+  ensureFolder: (folderPath: string) => Promise<{ success: boolean; folderPath?: string; error?: string }>
+  listDirs: (params?: { dirPath?: string; showHidden?: boolean }) => Promise<{
+    success: boolean
+    currentPath: string
+    parentPath: string | null
+    directories: Array<{ name: string; path: string; isHidden: boolean }>
+    error?: string
+  }>
+  openFolderInExplorer: (folderPath: string) => Promise<{ success: boolean; error?: string }>
+  copyFileToFolder: (params: {
+    sourcePath: string
+    targetFolder: string
+  }) => Promise<{ success: boolean; fileName?: string; filePath?: string; error?: string }>
+  pickFiles: (options?: {
+    multiple?: boolean
+    title?: string
+    fileKind?: 'documents' | 'word'
+    defaultPath?: string
+  }) => Promise<{
     success: boolean
     canceled?: boolean
     files: PickedDocumentResult[]

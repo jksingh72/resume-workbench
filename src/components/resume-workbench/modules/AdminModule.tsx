@@ -1,22 +1,26 @@
 import React, { useState } from 'react'
 import {
-  Upload,
   Plus,
-  CheckCircle2,
+  Upload,
   Trash2,
   Pencil,
   Database,
   RefreshCw,
   FolderOpen,
-  Eye,
-  EyeOff,
-  RotateCcw,
+  Folder,
+  ExternalLink,
+  Save,
+  Wand2,
+  FileText,
+  Archive,
+  CheckCircle2,
 } from 'lucide-react'
 import { useResumeWorkbench, type AdminSubTab } from '../ResumeWorkbenchContext'
+import { FolderBrowserModal } from '../components/FolderBrowserModal'
 import type {
   AiInstruction,
+  DbHealthResult,
   InstructionCategory,
-  ResumeTemplate,
   WorkbenchConfig,
 } from '../../../../shared/resumeTypes'
 
@@ -28,306 +32,394 @@ const CATEGORIES: InstructionCategory[] = [
   'Section Refinement',
 ]
 
-export const AdminModule: React.FC<{ activeTab: AdminSubTab }> = ({ activeTab }) => {
-  const { data, storageStatus, updateData, saveNow, resetDemoData, refreshStatus, notify } = useResumeWorkbench()
+type FolderFieldKey =
+  | 'dbFolder'
+  | 'baseFolder'
+  | 'instructionsFolder'
+  | 'sourcesFolder'
+  | 'templatesFolder'
+  | 'jobsFolder'
+  | 'exportFolder'
 
-  // Template modal state
-  const [editingTpl, setEditingTpl] = useState<ResumeTemplate | null>(null)
-  const [tplSectionsDraft, setTplSectionsDraft] = useState<string>('')
+function previewSafeFileName(name: string): string {
+  const base = String(name || '')
+    .trim()
+    .replace(/\.md$/i, '')
+    .replace(/\.{2,}/g, '_')
+    .replace(/[^a-zA-Z0-9._-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^[._-]+|[._-]+$/g, '')
+  return `${base || 'instruction'}.md`
+}
+
+function joinSubfolder(base: string, sub: string): string {
+  const clean = base.replace(/[\\/]+$/, '')
+  const sep = clean.includes('\\') && !clean.includes('/') ? '\\' : '/'
+  return `${clean}${sep}${sub}`
+}
+
+export const AdminModule: React.FC<{ activeTab: AdminSubTab }> = ({ activeTab }) => {
+  const { data, storageStatus, updateData, saveNow, refreshStatus, navigate, notify } =
+    useResumeWorkbench()
 
   // Instruction modal state
   const [editingInst, setEditingInst] = useState<AiInstruction | null>(null)
+  const [editingPrevFileName, setEditingPrevFileName] = useState<string | undefined>(undefined)
   const [filterCat, setFilterCat] = useState<string>('ALL')
+  const [isSyncingPrompts, setIsSyncingPrompts] = useState<boolean>(false)
 
   // Config draft state
   const [cfgDraft, setCfgDraft] = useState<WorkbenchConfig>(() => ({ ...data.config }))
-  const [showKey, setShowKey] = useState<boolean>(false)
-  const [testingDb, setTestingDb] = useState<boolean>(false)
-  const [syncingDb, setSyncingDb] = useState<boolean>(false)
-  const [dbTestMsg, setDbTestMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [checkingDb, setCheckingDb] = useState<boolean>(false)
+  const [compactingDb, setCompactingDb] = useState<boolean>(false)
+  const [backingUpDb, setBackingUpDb] = useState<boolean>(false)
+  const [dbHealth, setDbHealth] = useState<DbHealthResult | null>(null)
+
+  // Built-in Folder Browser modal state (with explicit hidden-folder visibility)
+  const [folderPicker, setFolderPicker] = useState<{
+    field: FolderFieldKey
+    title: string
+    initialPath: string
+  } | null>(null)
 
   React.useEffect(() => {
     setCfgDraft({ ...data.config })
   }, [data.config])
 
-  // -------- Templates Handlers --------
-  const handleUploadTemplate = async () => {
-    if (!window.electron?.resume?.pickFiles) {
-      notify('File upload requires the Electron desktop app.')
-      return
-    }
-    const res = await window.electron.resume.pickFiles({ multiple: false, title: 'Upload Resume Template' })
-    if (!res?.success || res.canceled || !res.files.length) return
-    const file = res.files[0]
-    const format: 'docx' | 'md' | 'html' =
-      file.ext === 'html' ? 'html' : file.ext === 'md' || file.ext === 'txt' ? 'md' : 'docx'
-    const newTpl: ResumeTemplate = {
-      id: `tpl-${Date.now()}`,
-      name: file.fileName.replace(/\.[^.]+$/, ''),
-      version: 1,
-      isDefault: data.templates.length === 0,
-      format,
-      fileName: file.fileName,
-      filePath: file.filePath,
-      description: `Imported template (${file.wordCount} words extracted)`,
-      sectionsOrder: ['Professional Summary', 'Core Competencies', 'Experience', 'Education'],
-      styleNotes: 'Imported from local file.',
-      contentPreview: file.text.slice(0, 3000),
-      updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
-    }
-    updateData((prev) => ({ ...prev, templates: [...prev.templates, newTpl] }))
-    notify(`Uploaded template "${newTpl.name}".`)
-  }
+  const instructionsFolder = (data.config.instructionsFolder || '').trim()
 
-  const openTemplateEditor = (tpl?: ResumeTemplate) => {
-    const base: ResumeTemplate = tpl || {
-      id: `tpl-${Date.now()}`,
-      name: '',
-      version: 1,
-      isDefault: false,
-      format: 'docx',
-      description: '',
-      sectionsOrder: ['Professional Summary', 'Core Competencies', 'Experience', 'Education'],
-      styleNotes: '',
-      updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
-    }
-    setEditingTpl({ ...base })
-    setTplSectionsDraft(base.sectionsOrder.join('\n'))
-  }
-
-  const saveTemplateEditor = () => {
-    if (!editingTpl || !editingTpl.name.trim()) {
-      notify('Template name is required.')
-      return
-    }
-    const sectionsOrder = tplSectionsDraft
-      .split('\n')
-      .map((s) => s.trim())
-      .filter(Boolean)
-    const now = new Date().toISOString().slice(0, 16).replace('T', ' ')
-    updateData((prev) => {
-      const exists = prev.templates.some((t) => t.id === editingTpl.id)
-      const updated: ResumeTemplate = {
-        ...editingTpl,
-        name: editingTpl.name.trim(),
-        sectionsOrder: sectionsOrder.length ? sectionsOrder : ['Professional Summary', 'Experience'],
-        version: exists ? editingTpl.version + 1 : 1,
-        updatedAt: now,
-      }
-      return {
-        ...prev,
-        templates: exists
-          ? prev.templates.map((t) => (t.id === updated.id ? updated : t))
-          : [...prev.templates, updated],
-      }
-    })
-    setEditingTpl(null)
-    notify(`Saved template "${editingTpl.name.trim()}".`)
-  }
-
-  const setDefaultTemplate = (id: string) => {
-    updateData((prev) => ({
-      ...prev,
-      templates: prev.templates.map((t) => ({ ...t, isDefault: t.id === id })),
-    }))
-    notify('Updated default resume template.')
-  }
-
-  const deleteTemplate = (id: string) => {
-    updateData((prev) => {
-      const next = prev.templates.filter((t) => t.id !== id)
-      if (next.length && !next.some((t) => t.isDefault)) {
-        next[0] = { ...next[0], isDefault: true }
-      }
-      return { ...prev, templates: next }
-    })
-    notify('Removed template.')
-  }
-
-  // -------- Instructions Handlers --------
+  // -------- AI Instructions Handlers (backed by configured prompt folder) --------
   const openInstructionEditor = (inst?: AiInstruction) => {
+    setEditingPrevFileName(inst?.fileName)
     setEditingInst(
       inst
         ? { ...inst }
         : {
-            id: `inst-${Date.now()}`,
-            name: '',
-            category: 'Master Enrichment',
-            version: 1,
-            active: true,
-            description: '',
-            promptText: '',
-            updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
-          }
+          id: `inst-${Date.now()}`,
+          name: '',
+          category: 'Master Enrichment',
+          version: 1,
+          active: true,
+          description: '',
+          promptText: '',
+          updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+        }
     )
   }
 
-  const saveInstructionEditor = () => {
+  const saveInstructionEditor = async () => {
     if (!editingInst || !editingInst.name.trim() || !editingInst.promptText.trim()) {
       notify('Instruction name and prompt text are required.')
       return
     }
     const now = new Date().toISOString().slice(0, 16).replace('T', ' ')
-    updateData((prev) => {
-      const exists = prev.instructions.some((i) => i.id === editingInst.id)
-      const updated: AiInstruction = {
-        ...editingInst,
-        name: editingInst.name.trim(),
-        version: exists ? editingInst.version + 1 : 1,
-        updatedAt: now,
+    const exists = data.instructions.some((i) => i.id === editingInst.id)
+    let savedInst: AiInstruction = {
+      ...editingInst,
+      name: editingInst.name.trim(),
+      version: exists ? editingInst.version + 1 : 1,
+      updatedAt: now,
+    }
+
+    if (instructionsFolder && window.electron?.resume?.saveInstructionFile) {
+      const res = await window.electron.resume.saveInstructionFile({
+        folderPath: instructionsFolder,
+        instruction: savedInst,
+        previousFileName: editingPrevFileName,
+      })
+      if (!res?.success || !res.instruction) {
+        notify(`Failed writing prompt file: ${res?.error || 'Check folder permissions'}`)
+        return
       }
-      return {
-        ...prev,
-        instructions: exists
-          ? prev.instructions.map((i) => (i.id === updated.id ? updated : i))
-          : [...prev.instructions, updated],
-      }
-    })
+      savedInst = res.instruction
+    }
+
+    updateData((prev) => ({
+      ...prev,
+      instructions: exists
+        ? prev.instructions.map((i) => (i.id === savedInst.id ? savedInst : i))
+        : [...prev.instructions, savedInst],
+    }))
     setEditingInst(null)
-    notify(`Saved AI instruction "${editingInst.name.trim()}".`)
+    setEditingPrevFileName(undefined)
+    notify(
+      savedInst.fileName
+        ? `Saved "${savedInst.name}" → ${savedInst.fileName}`
+        : `Saved "${savedInst.name}" (configure Prompt Folder in Configuration to also store as .md on disk).`
+    )
   }
 
-  // -------- Config Handlers --------
+  const handleUploadPromptIntoModal = async () => {
+    if (!window.electron?.resume?.pickFiles) {
+      notify('File upload requires the Electron desktop app.')
+      return
+    }
+    const res = await window.electron.resume.pickFiles({
+      multiple: false,
+      defaultPath: instructionsFolder || data.config.baseFolder || undefined,
+      title: 'Upload AI Instruction / Prompt File (.md, .txt, .docx, .pdf)',
+    })
+    if (!res?.success || res.canceled || !res.files.length) return
+    const file = res.files[0]
+    const raw = (file.text || '').replace(/\r\n?/g, '\n')
+
+    // Parse optional YAML frontmatter if present in .md prompt file
+    let promptBody = raw.trim()
+    let parsedName = ''
+    let parsedDesc = ''
+    let parsedCat: InstructionCategory | undefined
+
+    const fmMatch = raw.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/)
+    if (fmMatch) {
+      promptBody = (fmMatch[2] || '').trim()
+      for (const line of fmMatch[1].split('\n')) {
+        const idx = line.indexOf(':')
+        if (idx <= 0) continue
+        const k = line.slice(0, idx).trim()
+        const v = line.slice(idx + 1).trim().replace(/^["']|["']$/g, '')
+        if (k === 'name' && v) parsedName = v
+        else if (k === 'description' && v) parsedDesc = v
+        else if (k === 'category' && CATEGORIES.includes(v as InstructionCategory)) {
+          parsedCat = v as InstructionCategory
+        }
+      }
+    }
+
+    const fallbackName = file.fileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim()
+    setEditingInst((prev) => {
+      const base: AiInstruction = prev || {
+        id: `inst-${Date.now()}`,
+        name: '',
+        category: 'Master Enrichment',
+        version: 1,
+        active: true,
+        description: '',
+        promptText: '',
+        updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      }
+      return {
+        ...base,
+        name: base.name.trim() || parsedName || fallbackName,
+        category: parsedCat || base.category,
+        description: base.description.trim() || parsedDesc || `Imported from ${file.fileName}`,
+        promptText: promptBody,
+      }
+    })
+    notify(`Loaded prompt from "${file.fileName}" (${file.wordCount} words).`)
+  }
+
+  const handleDeleteInstruction = async (inst: AiInstruction) => {
+    if (instructionsFolder && inst.fileName && window.electron?.resume?.deleteInstructionFile) {
+      await window.electron.resume.deleteInstructionFile({
+        folderPath: instructionsFolder,
+        fileName: inst.fileName,
+      })
+    }
+    updateData((prev) => ({
+      ...prev,
+      instructions: prev.instructions.filter((x) => x.id !== inst.id),
+    }))
+    notify(`Deleted instruction "${inst.name}".`)
+  }
+
+  const handleReloadInstructionsFromFolder = async () => {
+    if (!instructionsFolder || !window.electron?.resume?.loadInstructionsFromFolder) {
+      notify('Configure a Prompt Folder in Administration → Configuration first.')
+      return
+    }
+    setIsSyncingPrompts(true)
+    try {
+      const res = await window.electron.resume.loadInstructionsFromFolder(instructionsFolder)
+      if (!res?.success) {
+        notify(`Folder read failed: ${res?.error || 'Unknown error'}`)
+        return
+      }
+      if (!res.instructions.length) {
+        notify('Folder is empty. Click "Export All to Folder" to write current instructions as .md files.')
+        return
+      }
+      updateData((prev) => ({ ...prev, instructions: res.instructions }))
+      notify(`Loaded ${res.instructions.length} instruction file(s) from folder.`)
+    } finally {
+      setIsSyncingPrompts(false)
+    }
+  }
+
+  const handleExportAllInstructionsToFolder = async () => {
+    if (!instructionsFolder || !window.electron?.resume?.syncInstructionsToFolder) {
+      notify('Configure a Prompt Folder in Administration → Configuration first.')
+      return
+    }
+    setIsSyncingPrompts(true)
+    try {
+      const res = await window.electron.resume.syncInstructionsToFolder({
+        folderPath: instructionsFolder,
+        instructions: data.instructions,
+      })
+      if (!res?.success) {
+        notify(`Export failed: ${res?.error || 'Unknown error'}`)
+        return
+      }
+      updateData((prev) => ({ ...prev, instructions: res.instructions }))
+      notify(`Saved ${res.instructions.length} instruction .md file(s) into ${instructionsFolder}.`)
+    } finally {
+      setIsSyncingPrompts(false)
+    }
+  }
+
+  // -------- Configuration Handlers --------
+  const openFolderPicker = (field: FolderFieldKey, title: string) => {
+    setFolderPicker({
+      field,
+      title,
+      initialPath: cfgDraft[field] || cfgDraft.baseFolder || storageStatus.dbFolder || '',
+    })
+  }
+
+  const handleFolderPicked = (selected: string) => {
+    if (!folderPicker) return
+    const { field } = folderPicker
+    setCfgDraft((prev) => {
+      if (field === 'baseFolder') {
+        return {
+          ...prev,
+          baseFolder: selected,
+          instructionsFolder: prev.instructionsFolder || joinSubfolder(selected, 'prompt'),
+          sourcesFolder: prev.sourcesFolder || joinSubfolder(selected, 'sourcedocuments'),
+          templatesFolder: prev.templatesFolder || joinSubfolder(selected, 'resumetemplates'),
+          jobsFolder: prev.jobsFolder || joinSubfolder(selected, 'jobs'),
+          exportFolder: prev.exportFolder || joinSubfolder(selected, 'resumes'),
+        }
+      }
+      return { ...prev, [field]: selected }
+    })
+  }
+
+  const handleApplyDefaultsFromRoot = async () => {
+    const root = (cfgDraft.baseFolder || '').trim()
+    if (!root) {
+      notify('Choose a Root Folder first.')
+      return
+    }
+    const defaults = {
+      instructionsFolder: joinSubfolder(root, 'prompt'),
+      sourcesFolder: joinSubfolder(root, 'sourcedocuments'),
+      templatesFolder: joinSubfolder(root, 'resumetemplates'),
+      jobsFolder: joinSubfolder(root, 'jobs'),
+      exportFolder: joinSubfolder(root, 'resumes'),
+    }
+    if (window.electron?.resume?.ensureFolder) {
+      for (const p of Object.values(defaults)) {
+        await window.electron.resume.ensureFolder(p)
+      }
+    }
+    setCfgDraft((prev) => ({
+      ...prev,
+      ...defaults,
+      dbFolder: prev.dbFolder || joinSubfolder(root, 'database'),
+    }))
+    notify('Applied default subfolders: prompt, sourcedocuments, resumetemplates, jobs, resumes.')
+  }
+
+  const handleOpenFolder = async (folderPath: string) => {
+    if (!folderPath.trim()) {
+      notify('No folder path set yet.')
+      return
+    }
+    if (!window.electron?.resume?.openFolderInExplorer) return
+    const res = await window.electron.resume.openFolderInExplorer(folderPath)
+    if (!res?.success) {
+      notify(`Could not open folder: ${res?.error || 'Check path'}`)
+    }
+  }
+
   const handleSaveConfig = async () => {
+    const root = cfgDraft.baseFolder.trim()
+    const normalizedCfg: WorkbenchConfig = {
+      ...cfgDraft,
+      instructionsFolder: cfgDraft.instructionsFolder.trim() || (root ? joinSubfolder(root, 'prompt') : ''),
+      sourcesFolder: cfgDraft.sourcesFolder.trim() || (root ? joinSubfolder(root, 'sourcedocuments') : ''),
+      templatesFolder: cfgDraft.templatesFolder.trim() || (root ? joinSubfolder(root, 'resumetemplates') : ''),
+      jobsFolder: cfgDraft.jobsFolder.trim() || (root ? joinSubfolder(root, 'jobs') : ''),
+      exportFolder: cfgDraft.exportFolder.trim() || (root ? joinSubfolder(root, 'resumes') : ''),
+    }
+    if (window.electron?.resume?.ensureFolder) {
+      for (const p of [
+        normalizedCfg.instructionsFolder,
+        normalizedCfg.sourcesFolder,
+        normalizedCfg.templatesFolder,
+        normalizedCfg.jobsFolder,
+        normalizedCfg.exportFolder,
+      ]) {
+        if (p) await window.electron.resume.ensureFolder(p)
+      }
+    }
     const next = {
       ...data,
-      config: { ...cfgDraft },
-      masterDataset: {
-        ...data.masterDataset,
-        candidate: {
-          ...data.masterDataset.candidate,
-          name: cfgDraft.candidateName.trim() || data.masterDataset.candidate.name,
-        },
-      },
+      config: normalizedCfg,
     }
     await saveNow(next)
     await refreshStatus()
-    notify('Saved configuration and refreshed storage connection.')
+    notify('Saved NeDB & Storage Location configuration.')
   }
 
-  const handleTestMongo = async () => {
-    if (!window.electron?.resume?.testMongo) {
-      setDbTestMsg({ ok: false, text: 'MongoDB testing requires the Electron desktop app.' })
+  const handleCheckDb = async () => {
+    if (!window.electron?.resume?.checkDb) {
+      notify('Database health check requires the Electron desktop app.')
       return
     }
-    setTestingDb(true)
-    setDbTestMsg(null)
+    setCheckingDb(true)
     try {
-      const res = await window.electron.resume.testMongo({
-        uri: cfgDraft.mongoUri,
-        dbName: cfgDraft.mongoDbName,
-      })
-      setDbTestMsg({ ok: Boolean(res?.success), text: res?.message || 'Unknown result' })
+      const res = await window.electron.resume.checkDb(cfgDraft.dbFolder || undefined)
+      setDbHealth(res)
+      notify(res.message)
     } finally {
-      setTestingDb(false)
+      setCheckingDb(false)
     }
   }
 
-  const handleSyncMongo = async () => {
-    if (!window.electron?.resume?.syncMongo) return
-    setSyncingDb(true)
+  const handleCompactDb = async () => {
+    if (!window.electron?.resume?.compactDb) return
+    setCompactingDb(true)
     try {
-      await handleSaveConfig()
-      const res = await window.electron.resume.syncMongo()
-      if (res?.success) {
-        notify('Synced all local Resume Workbench data to MongoDB.')
+      const res = await window.electron.resume.compactDb()
+      notify(res.message)
+      await handleCheckDb()
+    } finally {
+      setCompactingDb(false)
+    }
+  }
+
+  const handleBackupDb = async () => {
+    if (!window.electron?.resume?.backupDb) return
+    setBackingUpDb(true)
+    try {
+      const res = await window.electron.resume.backupDb()
+      if (res?.success && res.backupPath) {
+        notify(`Backup created at ${res.backupPath}`)
       } else {
-        notify(`MongoDB sync failed: ${res?.error || 'Check connection URI'}`)
+        notify(`Backup failed: ${res?.error || 'Unknown error'}`)
       }
-      await refreshStatus()
     } finally {
-      setSyncingDb(false)
-    }
-  }
-
-  const handleBrowseExportFolder = async () => {
-    if (!window.electron?.selectFolder) return
-    const selected = await window.electron.selectFolder(cfgDraft.exportFolder || undefined)
-    if (selected) {
-      setCfgDraft((prev) => ({ ...prev, exportFolder: selected }))
+      setBackingUpDb(false)
     }
   }
 
   return (
     <>
-      {activeTab === 'templates' && (
-        <section className="rw-section rw-zone-output">
-          <div className="rw-section-head">
-            <div className="rw-section-title-row">
-              <h2 className="rw-section-title">Resume Templates</h2>
-              <span className="rw-badge rw-badge-emerald">{data.templates.length} template(s)</span>
-            </div>
-            <div className="rw-section-actions">
-              <button type="button" className="rw-btn" onClick={handleUploadTemplate}>
-                <Upload size={13} />
-                <span>Upload File</span>
-              </button>
-              <button type="button" className="rw-btn rw-btn-primary" onClick={() => openTemplateEditor()}>
-                <Plus size={13} />
-                <span>New Template</span>
-              </button>
-            </div>
-          </div>
-          <div className="rw-section-body">
-            <table className="rw-table">
-              <thead>
-                <tr>
-                  <th>Template Name</th>
-                  <th>Format</th>
-                  <th>Section Order</th>
-                  <th>Updated</th>
-                  <th style={{ width: 190 }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.templates.map((tpl) => (
-                  <tr key={tpl.id}>
-                    <td>
-                      <strong>{tpl.name}</strong>{' '}
-                      <span className="rw-badge">v{tpl.version}</span>{' '}
-                      {tpl.isDefault && <span className="rw-badge rw-badge-emerald">Default</span>}
-                      <div className="rw-muted" style={{ marginTop: 2 }}>{tpl.description}</div>
-                    </td>
-                    <td><span className="rw-badge rw-badge-blue">{tpl.format.toUpperCase()}</span></td>
-                    <td className="rw-muted">{tpl.sectionsOrder.join(' → ')}</td>
-                    <td className="rw-muted">{tpl.updatedAt}</td>
-                    <td>
-                      <div className="rw-row">
-                        {!tpl.isDefault && (
-                          <button type="button" className="rw-btn rw-btn-sm" onClick={() => setDefaultTemplate(tpl.id)}>
-                            <CheckCircle2 size={12} />
-                            <span>Default</span>
-                          </button>
-                        )}
-                        <button type="button" className="rw-btn rw-btn-sm" onClick={() => openTemplateEditor(tpl)}>
-                          <Pencil size={12} />
-                        </button>
-                        <button type="button" className="rw-btn rw-btn-sm rw-btn-danger" onClick={() => deleteTemplate(tpl.id)}>
-                          <Trash2 size={12} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
-
       {activeTab === 'instructions' && (
         <section className="rw-section rw-zone-ai">
           <div className="rw-section-head">
             <div className="rw-section-title-row">
-              <h2 className="rw-section-title">AI Instructions & Prompt Library</h2>
+              <h2 className="rw-section-title">AI Instructions & Prompts</h2>
               <span className="rw-badge rw-badge-violet">
-                {data.instructions.filter((i) => i.active).length} active
+                {data.instructions.filter((i) => i.active).length} active of {data.instructions.length}
               </span>
             </div>
             <div className="rw-section-actions">
               <select
                 className="rw-select"
-                style={{ width: 190, height: 31, padding: '0 8px' }}
+                style={{ width: 185, height: 31, padding: '0 8px' }}
                 value={filterCat}
                 onChange={(e) => setFilterCat(e.target.value)}
               >
@@ -336,20 +428,90 @@ export const AdminModule: React.FC<{ activeTab: AdminSubTab }> = ({ activeTab })
                   <option key={c} value={c}>{c}</option>
                 ))}
               </select>
+              <button
+                type="button"
+                className="rw-btn"
+                onClick={async () => {
+                  openInstructionEditor()
+                  await handleUploadPromptIntoModal()
+                }}
+              >
+                <Upload size={13} />
+                <span>Upload File</span>
+              </button>
               <button type="button" className="rw-btn rw-btn-violet" onClick={() => openInstructionEditor()}>
                 <Plus size={13} />
                 <span>New Instruction</span>
               </button>
             </div>
           </div>
+
           <div className="rw-section-body">
+            <div className="rw-card">
+              <div className="rw-between">
+                <div className="rw-row">
+                  <Folder size={15} style={{ color: '#6d28d9' }} />
+                  <strong>Prompt Folder:</strong>
+                  {instructionsFolder ? (
+                    <span className="rw-mono rw-muted">{instructionsFolder}</span>
+                  ) : (
+                    <span className="rw-badge rw-badge-amber">
+                      Not configured yet — set Root / Prompt Folder in Configuration
+                    </span>
+                  )}
+                </div>
+                <div className="rw-row">
+                  {instructionsFolder ? (
+                    <>
+                      <button
+                        type="button"
+                        className="rw-btn rw-btn-sm"
+                        disabled={isSyncingPrompts}
+                        onClick={handleReloadInstructionsFromFolder}
+                      >
+                        <RefreshCw size={12} />
+                        <span>Reload from Folder</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="rw-btn rw-btn-sm"
+                        disabled={isSyncingPrompts}
+                        onClick={handleExportAllInstructionsToFolder}
+                      >
+                        <Save size={12} />
+                        <span>Export All to Folder</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="rw-btn rw-btn-sm"
+                        onClick={() => handleOpenFolder(instructionsFolder)}
+                      >
+                        <ExternalLink size={12} />
+                        <span>Open Folder</span>
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="rw-btn rw-btn-sm rw-btn-primary"
+                      onClick={() => navigate({ module: 'admin', adminTab: 'config' })}
+                    >
+                      <FolderOpen size={12} />
+                      <span>Set Folder in Configuration →</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
             <table className="rw-table">
               <thead>
                 <tr>
-                  <th>Instruction</th>
+                  <th>Instruction Name & Prompt Preview</th>
                   <th>Category</th>
+                  <th>Saved File</th>
                   <th>Status</th>
-                  <th style={{ width: 170 }}>Actions</th>
+                  <th style={{ width: 150 }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -359,26 +521,40 @@ export const AdminModule: React.FC<{ activeTab: AdminSubTab }> = ({ activeTab })
                     <tr key={inst.id}>
                       <td>
                         <strong>{inst.name}</strong> <span className="rw-badge">v{inst.version}</span>
-                        <div className="rw-muted" style={{ marginTop: 2 }}>{inst.description}</div>
+                        {inst.description && (
+                          <div className="rw-muted" style={{ marginTop: 2 }}>{inst.description}</div>
+                        )}
                         <div className="rw-mono rw-muted" style={{ marginTop: 4, fontSize: 11.5 }}>
-                          {inst.promptText.slice(0, 150)}
-                          {inst.promptText.length > 150 ? '…' : ''}
+                          {inst.promptText.slice(0, 140)}
+                          {inst.promptText.length > 140 ? '…' : ''}
                         </div>
                       </td>
                       <td><span className="rw-badge rw-badge-violet">{inst.category}</span></td>
+                      <td>
+                        <span className="rw-badge rw-mono" title={inst.filePath || 'Saved in NeDB'}>
+                          <FileText size={11} />
+                          <span>{inst.fileName || previewSafeFileName(inst.name)}</span>
+                        </span>
+                      </td>
                       <td>
                         <button
                           type="button"
                           className={`rw-badge ${inst.active ? 'rw-badge-emerald' : 'rw-badge-amber'}`}
                           style={{ cursor: 'pointer' }}
-                          onClick={() =>
+                          onClick={async () => {
+                            const toggled = { ...inst, active: !inst.active }
+                            if (instructionsFolder && window.electron?.resume?.saveInstructionFile) {
+                              await window.electron.resume.saveInstructionFile({
+                                folderPath: instructionsFolder,
+                                instruction: toggled,
+                                previousFileName: inst.fileName,
+                              })
+                            }
                             updateData((prev) => ({
                               ...prev,
-                              instructions: prev.instructions.map((x) =>
-                                x.id === inst.id ? { ...x, active: !x.active } : x
-                              ),
+                              instructions: prev.instructions.map((x) => (x.id === inst.id ? toggled : x)),
                             }))
-                          }
+                          }}
                         >
                           {inst.active ? 'Active' : 'Disabled'}
                         </button>
@@ -392,13 +568,7 @@ export const AdminModule: React.FC<{ activeTab: AdminSubTab }> = ({ activeTab })
                           <button
                             type="button"
                             className="rw-btn rw-btn-sm rw-btn-danger"
-                            onClick={() => {
-                              updateData((prev) => ({
-                                ...prev,
-                                instructions: prev.instructions.filter((x) => x.id !== inst.id),
-                              }))
-                              notify('Deleted AI instruction.')
-                            }}
+                            onClick={() => handleDeleteInstruction(inst)}
                           >
                             <Trash2 size={12} />
                           </button>
@@ -414,264 +584,229 @@ export const AdminModule: React.FC<{ activeTab: AdminSubTab }> = ({ activeTab })
 
       {activeTab === 'config' && (
         <>
-          {/* Storage (MongoDB + Local JSON Fallback) */}
+          {/* Part 1: NeDB — Standalone Embedded Database (Emerald) */}
           <section className="rw-section rw-zone-output">
             <div className="rw-section-head">
               <div className="rw-section-title-row">
                 <Database size={15} />
-                <h2 className="rw-section-title">NoSQL Persistence (MongoDB + Local JSON Fallback)</h2>
-                <span
-                  className={`rw-badge ${storageStatus.backend === 'mongodb' && storageStatus.connected ? 'rw-badge-emerald' : 'rw-badge-blue'}`}
-                >
-                  {storageStatus.backend === 'mongodb' && storageStatus.connected
-                    ? `Connected · ${storageStatus.dbName}`
-                    : 'Local JSON Active'}
+                <h2 className="rw-section-title">NeDB — Standalone Database</h2>
+                <span className={`rw-badge ${storageStatus.connected ? 'rw-badge-emerald' : 'rw-badge-amber'}`}>
+                  {storageStatus.connected ? 'Active · File-Based (No Server Needed)' : 'Needs Check'}
                 </span>
               </div>
               <div className="rw-section-actions">
-                <button type="button" className="rw-btn" onClick={handleTestMongo} disabled={testingDb}>
-                  <span>{testingDb ? 'Testing…' : 'Test Connection'}</span>
+                <button type="button" className="rw-btn" onClick={handleCheckDb} disabled={checkingDb}>
+                  <CheckCircle2 size={13} />
+                  <span>{checkingDb ? 'Checking…' : 'Check Database'}</span>
                 </button>
-                <button type="button" className="rw-btn rw-btn-emerald" onClick={handleSyncMongo} disabled={syncingDb}>
+                <button type="button" className="rw-btn" onClick={handleCompactDb} disabled={compactingDb}>
                   <RefreshCw size={12} />
-                  <span>{syncingDb ? 'Syncing…' : 'Sync Local → MongoDB'}</span>
+                  <span>{compactingDb ? 'Compacting…' : 'Compact DB'}</span>
+                </button>
+                <button type="button" className="rw-btn rw-btn-emerald" onClick={handleBackupDb} disabled={backingUpDb}>
+                  <Archive size={13} />
+                  <span>{backingUpDb ? 'Backing up…' : 'Backup Now'}</span>
                 </button>
               </div>
             </div>
             <div className="rw-section-body">
               <div className="rw-card">
-                <div className="rw-grid-2">
-                  <div className="rw-field">
-                    <label>MongoDB Connection URI (leave blank for Local JSON only)</label>
+                <div className="rw-field">
+                  <label>NeDB Database Folder (stores config.db, templates.db, jobs.db, master_experience.db, etc.)</label>
+                  <div className="rw-row" style={{ flexWrap: 'nowrap' }}>
                     <input
                       className="rw-input rw-mono"
-                      value={cfgDraft.mongoUri}
-                      onChange={(e) => setCfgDraft((p) => ({ ...p, mongoUri: e.target.value }))}
-                      placeholder="mongodb://127.0.0.1:27017 or mongodb+srv://..."
+                      value={cfgDraft.dbFolder}
+                      onChange={(e) => setCfgDraft((p) => ({ ...p, dbFolder: e.target.value }))}
+                      placeholder={storageStatus.dbFolder || 'Default app data / nedb folder'}
                     />
-                  </div>
-                  <div className="rw-field">
-                    <label>MongoDB Database Name</label>
-                    <input
-                      className="rw-input rw-mono"
-                      value={cfgDraft.mongoDbName}
-                      onChange={(e) => setCfgDraft((p) => ({ ...p, mongoDbName: e.target.value }))}
-                      placeholder="resume_workbench"
-                    />
+                    <button
+                      type="button"
+                      className="rw-btn"
+                      onClick={() => openFolderPicker('dbFolder', 'Select NeDB Database Folder')}
+                      title="Browse folders (including hidden folders)"
+                    >
+                      <FolderOpen size={13} />
+                      <span>Browse…</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="rw-btn"
+                      disabled={!(cfgDraft.dbFolder || storageStatus.dbFolder)}
+                      onClick={() => handleOpenFolder(cfgDraft.dbFolder || storageStatus.dbFolder)}
+                      title="Open Database Folder in Explorer"
+                    >
+                      <ExternalLink size={13} />
+                    </button>
                   </div>
                 </div>
-                {dbTestMsg && (
-                  <div
-                    className={`rw-badge ${dbTestMsg.ok ? 'rw-badge-emerald' : 'rw-badge-red'}`}
-                    style={{ marginTop: 10 }}
-                  >
-                    {dbTestMsg.text}
-                  </div>
-                )}
-                {storageStatus.localPath && (
-                  <div className="rw-muted" style={{ marginTop: 8 }}>
-                    Offline snapshot file: <span className="rw-mono">{storageStatus.localPath}</span>
-                  </div>
-                )}
-              </div>
-            </div>
-          </section>
 
-          {/* Hybrid AI Engine */}
-          <section className="rw-section rw-zone-ai">
-            <div className="rw-section-head">
-              <div className="rw-section-title-row">
-                <h2 className="rw-section-title">Hybrid AI Execution Engine</h2>
-                <span className="rw-badge rw-badge-violet">
-                  {cfgDraft.aiMode === 'chatview'
-                    ? 'ChatView Web Pane'
-                    : cfgDraft.aiApiKey
-                      ? `Direct API (${cfgDraft.aiProvider}) + ChatView`
-                      : 'Hybrid (ChatView until API key set)'}
-                </span>
-              </div>
-            </div>
-            <div className="rw-section-body">
-              <div className="rw-card">
-                <div className="rw-grid-3">
-                  <div className="rw-field">
-                    <label>Execution Mode</label>
-                    <select
-                      className="rw-select"
-                      value={cfgDraft.aiMode}
-                      onChange={(e) => setCfgDraft((p) => ({ ...p, aiMode: e.target.value as any }))}
-                    >
-                      <option value="hybrid">Hybrid (API if key set, else ChatView)</option>
-                      <option value="chatview">ChatView Only (No API key needed)</option>
-                      <option value="api">Direct LLM API Only</option>
-                    </select>
-                  </div>
-                  <div className="rw-field">
-                    <label>Direct API Provider</label>
-                    <select
-                      className="rw-select"
-                      value={cfgDraft.aiProvider}
-                      onChange={(e) => setCfgDraft((p) => ({ ...p, aiProvider: e.target.value as any }))}
-                    >
-                      <option value="openai">OpenAI (or OpenAI-compatible)</option>
-                      <option value="anthropic">Anthropic Claude</option>
-                      <option value="gemini">Google Gemini</option>
-                    </select>
-                  </div>
-                  <div className="rw-field">
-                    <label>Model ID</label>
-                    <input
-                      className="rw-input rw-mono"
-                      value={cfgDraft.aiModel}
-                      onChange={(e) => setCfgDraft((p) => ({ ...p, aiModel: e.target.value }))}
-                      placeholder="gpt-4o-mini / claude-3-5-sonnet-latest / gemini-2.0-flash"
-                    />
-                  </div>
-                </div>
-                <div className="rw-grid-2" style={{ marginTop: 10 }}>
-                  <div className="rw-field">
-                    <label>API Key (stored locally in config; never logged)</label>
-                    <div className="rw-row" style={{ flexWrap: 'nowrap' }}>
-                      <input
-                        className="rw-input rw-mono"
-                        type={showKey ? 'text' : 'password'}
-                        value={cfgDraft.aiApiKey}
-                        onChange={(e) => setCfgDraft((p) => ({ ...p, aiApiKey: e.target.value }))}
-                        placeholder="Leave empty to use side-by-side ChatView"
-                      />
-                      <button type="button" className="rw-btn" onClick={() => setShowKey((s) => !s)}>
-                        {showKey ? <EyeOff size={13} /> : <Eye size={13} />}
-                      </button>
+                {dbHealth && (
+                  <div style={{ marginTop: 12 }}>
+                    <div className={`rw-badge ${dbHealth.success ? 'rw-badge-emerald' : 'rw-badge-red'}`}>
+                      {dbHealth.message}
                     </div>
+                    {dbHealth.collections.length > 0 && (
+                      <table className="rw-table" style={{ marginTop: 8 }}>
+                        <thead>
+                          <tr>
+                            <th>Collection</th>
+                            <th>File</th>
+                            <th>Documents</th>
+                            <th>Disk Size</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {dbHealth.collections.map((c) => (
+                            <tr key={c.name}>
+                              <td><strong>{c.name}</strong></td>
+                              <td className="rw-mono rw-muted">{c.fileName}</td>
+                              <td>{c.count}</td>
+                              <td className="rw-muted">{(c.sizeBytes / 1024).toFixed(1)} KB</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
                   </div>
-                  <div className="rw-field">
-                    <label>Custom Base URL (Optional — e.g. Ollama / LiteLLM)</label>
-                    <input
-                      className="rw-input rw-mono"
-                      value={cfgDraft.aiBaseUrl}
-                      onChange={(e) => setCfgDraft((p) => ({ ...p, aiBaseUrl: e.target.value }))}
-                      placeholder="Default provider endpoint"
-                    />
-                  </div>
+                )}
+
+                <div className="rw-muted" style={{ marginTop: 8 }}>
+                  Active database directory: <span className="rw-mono">{storageStatus.dbFolder || cfgDraft.dbFolder || '(default)'}</span>
                 </div>
+                {(() => {
+                  const activeTpl = data.templates.find((t) => t.active)
+                  return (
+                    <div className="rw-muted" style={{ marginTop: 4 }}>
+                      Active Word template (<span className="rw-mono">templates.db</span>):{' '}
+                      {activeTpl ? (
+                        <>
+                          <strong>{activeTpl.logicalName}</strong> — <span className="rw-mono">{activeTpl.fullPath || activeTpl.fileName}</span>
+                        </>
+                      ) : (
+                        'None selected yet (add in Resume Data Setup → Resume Templates)'
+                      )}
+                    </div>
+                  )
+                })()}
               </div>
             </div>
           </section>
 
-          {/* Candidate & Export Folder */}
-          <section className="rw-section rw-zone-track">
+          {/* Part 2: Storage Locations (Blue) */}
+          <section className="rw-section rw-zone-input">
             <div className="rw-section-head">
               <div className="rw-section-title-row">
-                <h2 className="rw-section-title">Candidate Profile & Export Defaults</h2>
+                <FolderOpen size={15} />
+                <h2 className="rw-section-title">Storage Locations</h2>
               </div>
               <div className="rw-section-actions">
-                <button type="button" className="rw-btn rw-btn-danger" onClick={resetDemoData}>
-                  <RotateCcw size={12} />
-                  <span>Reset Sample Data</span>
+                <button type="button" className="rw-btn" onClick={handleApplyDefaultsFromRoot}>
+                  <Wand2 size={13} />
+                  <span>Apply Defaults from Root</span>
                 </button>
                 <button type="button" className="rw-btn rw-btn-primary" onClick={handleSaveConfig}>
+                  <Save size={13} />
                   <span>Save Configuration</span>
                 </button>
               </div>
             </div>
             <div className="rw-section-body">
-              <div className="rw-card">
-                <div className="rw-grid-2">
-                  <div className="rw-field">
-                    <label>Candidate Name</label>
-                    <input
-                      className="rw-input"
-                      value={cfgDraft.candidateName}
-                      onChange={(e) => setCfgDraft((p) => ({ ...p, candidateName: e.target.value }))}
-                      placeholder="Hylifen"
-                    />
-                  </div>
-                  <div className="rw-field">
-                    <label>Default Resume Export Folder</label>
+              <div className="rw-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {(
+                  [
+                    {
+                      key: 'baseFolder',
+                      label: 'Root Folder',
+                      placeholder: 'Select root storage folder (hidden folders supported)...',
+                      pickerTitle: 'Select Root Storage Folder',
+                    },
+                    {
+                      key: 'instructionsFolder',
+                      label: 'Prompt Folder (Default: root/prompt)',
+                      placeholder: cfgDraft.baseFolder
+                        ? joinSubfolder(cfgDraft.baseFolder, 'prompt')
+                        : '<root>/prompt',
+                      pickerTitle: 'Select Prompt Folder',
+                    },
+                    {
+                      key: 'sourcesFolder',
+                      label: 'Source Documents Folder (Default: root/sourcedocuments)',
+                      placeholder: cfgDraft.baseFolder
+                        ? joinSubfolder(cfgDraft.baseFolder, 'sourcedocuments')
+                        : '<root>/sourcedocuments',
+                      pickerTitle: 'Select Source Documents Folder',
+                    },
+                    {
+                      key: 'templatesFolder',
+                      label: 'Resume Templates Folder (Default: root/resumetemplates)',
+                      placeholder: cfgDraft.baseFolder
+                        ? joinSubfolder(cfgDraft.baseFolder, 'resumetemplates')
+                        : '<root>/resumetemplates',
+                      pickerTitle: 'Select Resume Templates Folder',
+                    },
+                    {
+                      key: 'jobsFolder',
+                      label: 'Jobs Folder (Default: root/jobs — uploaded JD files stored here)',
+                      placeholder: cfgDraft.baseFolder
+                        ? joinSubfolder(cfgDraft.baseFolder, 'jobs')
+                        : '<root>/jobs',
+                      pickerTitle: 'Select Jobs Folder',
+                    },
+                    {
+                      key: 'exportFolder',
+                      label: 'Resume Output / Exports Folder (Default: root/resumes)',
+                      placeholder: cfgDraft.baseFolder
+                        ? joinSubfolder(cfgDraft.baseFolder, 'resumes')
+                        : '<root>/resumes',
+                      pickerTitle: 'Select Resume Output / Exports Folder',
+                    },
+                  ] as const
+                ).map((row) => (
+                  <div key={row.key} className="rw-field">
+                    <label>{row.label}</label>
                     <div className="rw-row" style={{ flexWrap: 'nowrap' }}>
                       <input
                         className="rw-input rw-mono"
-                        value={cfgDraft.exportFolder}
-                        onChange={(e) => setCfgDraft((p) => ({ ...p, exportFolder: e.target.value }))}
-                        placeholder="Defaults to system Documents folder"
+                        value={cfgDraft[row.key]}
+                        onChange={(e) => setCfgDraft((p) => ({ ...p, [row.key]: e.target.value }))}
+                        placeholder={row.placeholder}
                       />
-                      <button type="button" className="rw-btn" onClick={handleBrowseExportFolder}>
+                      <button
+                        type="button"
+                        className="rw-btn"
+                        onClick={() => openFolderPicker(row.key, row.pickerTitle)}
+                        title="Browse folders (supports viewing & navigating hidden folders)"
+                      >
                         <FolderOpen size={13} />
-                        <span>Browse</span>
+                        <span>Browse…</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="rw-btn"
+                        disabled={!cfgDraft[row.key]}
+                        onClick={() => handleOpenFolder(cfgDraft[row.key])}
+                        title="Open this folder in Explorer"
+                      >
+                        <ExternalLink size={13} />
                       </button>
                     </div>
                   </div>
-                </div>
+                ))}
               </div>
             </div>
           </section>
         </>
       )}
 
-      {/* Template Edit Modal */}
-      {editingTpl && (
-        <div className="rw-modal-overlay" onClick={() => setEditingTpl(null)}>
-          <div className="rw-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="rw-modal-head">
-              <strong>{editingTpl.name ? `Edit Template: ${editingTpl.name}` : 'New Resume Template'}</strong>
-              <button type="button" className="rw-btn rw-btn-sm" onClick={() => setEditingTpl(null)}>Close</button>
-            </div>
-            <div className="rw-modal-body">
-              <div className="rw-grid-2">
-                <div className="rw-field">
-                  <label>Template Name</label>
-                  <input
-                    className="rw-input"
-                    value={editingTpl.name}
-                    onChange={(e) => setEditingTpl({ ...editingTpl, name: e.target.value })}
-                  />
-                </div>
-                <div className="rw-field">
-                  <label>Format</label>
-                  <select
-                    className="rw-select"
-                    value={editingTpl.format}
-                    onChange={(e) => setEditingTpl({ ...editingTpl, format: e.target.value as any })}
-                  >
-                    <option value="docx">Word (.docx)</option>
-                    <option value="md">Markdown (.md)</option>
-                    <option value="html">HTML (.html)</option>
-                  </select>
-                </div>
-              </div>
-              <div className="rw-field">
-                <label>Description</label>
-                <input
-                  className="rw-input"
-                  value={editingTpl.description}
-                  onChange={(e) => setEditingTpl({ ...editingTpl, description: e.target.value })}
-                />
-              </div>
-              <div className="rw-field">
-                <label>Section Order (one section title per line)</label>
-                <textarea
-                  className="rw-textarea"
-                  value={tplSectionsDraft}
-                  onChange={(e) => setTplSectionsDraft(e.target.value)}
-                />
-              </div>
-              <div className="rw-field">
-                <label>Style & Formatting Notes</label>
-                <textarea
-                  className="rw-textarea"
-                  style={{ minHeight: 64 }}
-                  value={editingTpl.styleNotes}
-                  onChange={(e) => setEditingTpl({ ...editingTpl, styleNotes: e.target.value })}
-                />
-              </div>
-            </div>
-            <div className="rw-modal-foot">
-              <button type="button" className="rw-btn" onClick={() => setEditingTpl(null)}>Cancel</button>
-              <button type="button" className="rw-btn rw-btn-primary" onClick={saveTemplateEditor}>Save Template</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Folder Browser Modal with explicit Show Hidden Folders toggle */}
+      <FolderBrowserModal
+        isOpen={Boolean(folderPicker)}
+        title={folderPicker?.title || 'Select Folder'}
+        initialPath={folderPicker?.initialPath}
+        onSelect={handleFolderPicked}
+        onClose={() => setFolderPicker(null)}
+      />
 
       {/* Instruction Edit Modal */}
       {editingInst && (
@@ -684,11 +819,12 @@ export const AdminModule: React.FC<{ activeTab: AdminSubTab }> = ({ activeTab })
             <div className="rw-modal-body">
               <div className="rw-grid-2">
                 <div className="rw-field">
-                  <label>Instruction Name</label>
+                  <label>Instruction Name (used as filename)</label>
                   <input
                     className="rw-input"
                     value={editingInst.name}
                     onChange={(e) => setEditingInst({ ...editingInst, name: e.target.value })}
+                    placeholder="e.g., Executive Resume Compilation"
                   />
                 </div>
                 <div className="rw-field">
@@ -706,6 +842,14 @@ export const AdminModule: React.FC<{ activeTab: AdminSubTab }> = ({ activeTab })
                   </select>
                 </div>
               </div>
+              <div className="rw-muted">
+                Target file:{' '}
+                <span className="rw-mono">
+                  {instructionsFolder
+                    ? `${instructionsFolder}/${previewSafeFileName(editingInst.name)}`
+                    : `${previewSafeFileName(editingInst.name)} (set Prompt Folder in Configuration to persist to disk)`}
+                </span>
+              </div>
               <div className="rw-field">
                 <label>Description</label>
                 <input
@@ -715,18 +859,32 @@ export const AdminModule: React.FC<{ activeTab: AdminSubTab }> = ({ activeTab })
                 />
               </div>
               <div className="rw-field">
-                <label>Prompt Text</label>
+                <div className="rw-between" style={{ marginBottom: 4 }}>
+                  <label style={{ margin: 0 }}>Prompt Text</label>
+                  <button
+                    type="button"
+                    className="rw-btn rw-btn-sm"
+                    onClick={handleUploadPromptIntoModal}
+                    title="Import prompt text from a .md, .txt, .docx, or .pdf file"
+                  >
+                    <Upload size={12} />
+                    <span>Upload from File…</span>
+                  </button>
+                </div>
                 <textarea
                   className="rw-textarea rw-mono"
-                  style={{ minHeight: 160 }}
+                  style={{ minHeight: 170 }}
                   value={editingInst.promptText}
                   onChange={(e) => setEditingInst({ ...editingInst, promptText: e.target.value })}
+                  placeholder="Write the prompt / AI instructions here, or click 'Upload from File…' above..."
                 />
               </div>
             </div>
             <div className="rw-modal-foot">
               <button type="button" className="rw-btn" onClick={() => setEditingInst(null)}>Cancel</button>
-              <button type="button" className="rw-btn rw-btn-violet" onClick={saveInstructionEditor}>Save Instruction</button>
+              <button type="button" className="rw-btn rw-btn-violet" onClick={saveInstructionEditor}>
+                Save Instruction
+              </button>
             </div>
           </div>
         </div>

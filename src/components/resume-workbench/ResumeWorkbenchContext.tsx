@@ -3,7 +3,7 @@ import type { ResumeWorkbenchData, StorageStatus } from '../../../shared/resumeT
 import { createInitialResumeWorkbenchData } from '../../../shared/resumeSeed'
 
 export type WorkbenchModule = 'creation' | 'data' | 'admin'
-export type AdminSubTab = 'templates' | 'instructions' | 'config'
+export type AdminSubTab = 'instructions' | 'config'
 
 export interface WorkbenchRoute {
   module: WorkbenchModule
@@ -45,9 +45,9 @@ export const ResumeWorkbenchProvider: React.FC<{
 }> = ({ children, onNotify, onNavStateChange }) => {
   const [data, setData] = useState<ResumeWorkbenchData>(() => createInitialResumeWorkbenchData())
   const [storageStatus, setStorageStatus] = useState<StorageStatus>({
-    backend: 'local-json',
-    connected: false,
-    localPath: '',
+    backend: 'nedb',
+    connected: true,
+    dbFolder: '',
   })
   const [isLoading, setIsLoading] = useState<boolean>(true)
   const [isSaving, setIsSaving] = useState<boolean>(false)

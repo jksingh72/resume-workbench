@@ -10,17 +10,21 @@ export type InstructionCategory =
 
 export interface ResumeTemplate {
   id: string
-  name: string
-  version: number
-  isDefault: boolean
-  format: 'docx' | 'md' | 'html'
-  fileName?: string
-  filePath?: string
-  description: string
-  sectionsOrder: string[]
-  styleNotes: string
-  contentPreview?: string
+  logicalName: string
+  fileName: string
+  fullPath: string
+  active: boolean
+  format: 'docx' | 'doc'
   updatedAt: string
+  // Optional legacy/compatibility fields
+  name?: string
+  filePath?: string
+  isDefault?: boolean
+  version?: number
+  description?: string
+  sectionsOrder?: string[]
+  styleNotes?: string
+  contentPreview?: string
 }
 
 export interface AiInstruction {
@@ -31,6 +35,8 @@ export interface AiInstruction {
   active: boolean
   description: string
   promptText: string
+  fileName?: string
+  filePath?: string
   updatedAt: string
 }
 
@@ -147,15 +153,35 @@ export interface JobOpportunity {
 }
 
 export interface WorkbenchConfig {
-  mongoUri: string
-  mongoDbName: string
+  dbFolder: string
+  baseFolder: string
+  instructionsFolder: string
+  sourcesFolder: string
+  templatesFolder: string
+  jobsFolder: string
+  exportFolder: string
   aiMode: AiExecutionMode
   aiProvider: AiApiProvider
   aiModel: string
   aiApiKey: string
   aiBaseUrl: string
-  exportFolder: string
   candidateName: string
+}
+
+export interface DbCollectionStat {
+  name: string
+  fileName: string
+  count: number
+  sizeBytes: number
+}
+
+export interface DbHealthResult {
+  success: boolean
+  backend: 'nedb'
+  dbFolder: string
+  totalSizeBytes: number
+  collections: DbCollectionStat[]
+  message: string
 }
 
 export interface ResumeWorkbenchData {
@@ -169,11 +195,10 @@ export interface ResumeWorkbenchData {
 }
 
 export interface StorageStatus {
-  backend: 'mongodb' | 'local-json'
+  backend: 'nedb'
   connected: boolean
-  dbName?: string
-  localPath: string
-  lastSyncedAt?: string
+  dbFolder: string
+  lastSavedAt?: string
   error?: string
 }
 

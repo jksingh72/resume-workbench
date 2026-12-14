@@ -1,5 +1,5 @@
 import { forwardRef, useImperativeHandle, useRef, useEffect } from 'react'
-import { Database, HardDrive, Settings, FileSpreadsheet, Briefcase } from 'lucide-react'
+import { Database, Settings, FileSpreadsheet, Briefcase } from 'lucide-react'
 import {
   ResumeWorkbenchProvider,
   useResumeWorkbench,
@@ -66,8 +66,8 @@ const WorkbenchShellInner = forwardRef<ResumeWorkbenchHandle, { zoomFactor: numb
     }, [route.anchor, route.module])
 
     const activeJob = data.jobs.find((j) => j.id === activeJobId) || data.jobs[0]
-    const defaultTpl = data.templates.find((t) => t.isDefault) || data.templates[0]
-    const activeAdminTab: AdminSubTab = route.adminTab || 'templates'
+    const defaultTpl = data.templates.find((t) => t.active) || data.templates[0]
+    const activeAdminTab: AdminSubTab = route.adminTab || 'instructions'
 
     const jumpToSection = (module: 'data' | 'creation', anchor: string) => {
       if (route.module === module && mainRef.current) {
@@ -124,26 +124,17 @@ const WorkbenchShellInner = forwardRef<ResumeWorkbenchHandle, { zoomFactor: numb
             {isSaving && <span className="rw-badge rw-badge-amber">Saving…</span>}
             <button
               type="button"
-              className={`rw-badge ${storageStatus.backend === 'mongodb' && storageStatus.connected ? 'rw-badge-emerald' : 'rw-badge-blue'}`}
+              className={`rw-badge ${storageStatus.connected ? 'rw-badge-emerald' : 'rw-badge-amber'}`}
               style={{ cursor: 'pointer' }}
               title={
-                storageStatus.backend === 'mongodb' && storageStatus.connected
-                  ? `Connected to MongoDB (${storageStatus.dbName})`
-                  : storageStatus.error || `Using local JSON store (${storageStatus.localPath || 'browser fallback'})`
+                storageStatus.connected
+                  ? `Standalone Embedded NeDB (${storageStatus.dbFolder || 'local'})`
+                  : storageStatus.error || 'Embedded NeDB offline'
               }
               onClick={() => navigate({ module: 'admin', adminTab: 'config' })}
             >
-              {storageStatus.backend === 'mongodb' && storageStatus.connected ? (
-                <>
-                  <Database size={11} />
-                  <span>MongoDB · {storageStatus.dbName}</span>
-                </>
-              ) : (
-                <>
-                  <HardDrive size={11} />
-                  <span>Local JSON</span>
-                </>
-              )}
+              <Database size={11} />
+              <span>{storageStatus.connected ? 'NeDB · Embedded' : 'NeDB · Check DB'}</span>
             </button>
             <span className="rw-badge rw-badge-violet">
               {data.config.candidateName || data.masterDataset.candidate.name || 'Hylifen'}
@@ -161,14 +152,6 @@ const WorkbenchShellInner = forwardRef<ResumeWorkbenchHandle, { zoomFactor: numb
                   <nav className="rw-sidebar-nav">
                     <button
                       type="button"
-                      className={`rw-sidebar-link ${activeAdminTab === 'templates' ? 'is-active' : ''}`}
-                      onClick={() => navigate({ module: 'admin', adminTab: 'templates' })}
-                    >
-                      <span>Resume Templates</span>
-                      <span className="rw-badge rw-badge-blue">{data.templates.length}</span>
-                    </button>
-                    <button
-                      type="button"
                       className={`rw-sidebar-link ${activeAdminTab === 'instructions' ? 'is-active' : ''}`}
                       onClick={() => navigate({ module: 'admin', adminTab: 'instructions' })}
                     >
@@ -180,7 +163,7 @@ const WorkbenchShellInner = forwardRef<ResumeWorkbenchHandle, { zoomFactor: numb
                       className={`rw-sidebar-link ${activeAdminTab === 'config' ? 'is-active' : ''}`}
                       onClick={() => navigate({ module: 'admin', adminTab: 'config' })}
                     >
-                      <span>Configuration (DB & AI)</span>
+                      <span>Configuration</span>
                     </button>
                   </nav>
                 </>
@@ -213,6 +196,14 @@ const WorkbenchShellInner = forwardRef<ResumeWorkbenchHandle, { zoomFactor: numb
                     >
                       <span>3. Master Dataset</span>
                       <span className="rw-badge rw-badge-emerald">{data.masterDataset.collections.length}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`rw-sidebar-link ${route.anchor === 'rw-sec-templates' ? 'is-active' : ''}`}
+                      onClick={() => jumpToSection('data', 'rw-sec-templates')}
+                    >
+                      <span>4. Resume Templates</span>
+                      <span className="rw-badge rw-badge-blue">{data.templates.length}</span>
                     </button>
                   </nav>
                 </>
@@ -294,10 +285,14 @@ const WorkbenchShellInner = forwardRef<ResumeWorkbenchHandle, { zoomFactor: numb
                 </>
               ) : (
                 <>
-                  <div className="rw-ctx-label">Active Setup</div>
-                  <div className="rw-ctx-title">{defaultTpl ? `${defaultTpl.name} v${defaultTpl.version}` : 'No Template'}</div>
+                  <div className="rw-ctx-label">Storage Engine</div>
+                  <div className="rw-ctx-title">NeDB · Standalone</div>
                   <div className="rw-ctx-meta">
-                    AI: {data.config.aiMode === 'chatview' ? 'ChatView' : data.config.aiApiKey ? `API (${data.config.aiProvider})` : 'Hybrid → ChatView'}
+                    {data.config.baseFolder
+                      ? `Root: ${data.config.baseFolder.split(/[\\/]/).filter(Boolean).pop()}`
+                      : defaultTpl
+                        ? `Template: ${defaultTpl.logicalName}`
+                        : 'Configure storage root'}
                   </div>
                 </>
               )}

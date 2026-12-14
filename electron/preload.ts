@@ -393,9 +393,25 @@ contextBridge.exposeInMainWorld('electron', {
     saveAll: (data: any) => ipcRenderer.invoke('resume:save-all', data),
     resetSeed: () => ipcRenderer.invoke('resume:reset-seed'),
     getDbStatus: () => ipcRenderer.invoke('resume:db-status'),
-    testMongo: (params: { uri: string; dbName: string }) => ipcRenderer.invoke('resume:test-mongo', params),
-    syncMongo: () => ipcRenderer.invoke('resume:sync-mongo'),
-    pickFiles: (options?: { multiple?: boolean; title?: string }) => ipcRenderer.invoke('resume:pick-files', options),
+    checkDb: (customFolder?: string) => ipcRenderer.invoke('resume:check-db', customFolder),
+    compactDb: () => ipcRenderer.invoke('resume:compact-db'),
+    backupDb: () => ipcRenderer.invoke('resume:backup-db'),
+    saveInstructionFile: (params: { folderPath: string; instruction: any; previousFileName?: string }) =>
+      ipcRenderer.invoke('resume:save-instruction-file', params),
+    deleteInstructionFile: (params: { folderPath: string; fileName: string }) =>
+      ipcRenderer.invoke('resume:delete-instruction-file', params),
+    loadInstructionsFromFolder: (folderPath: string) =>
+      ipcRenderer.invoke('resume:load-instructions-folder', folderPath),
+    syncInstructionsToFolder: (params: { folderPath: string; instructions: any[] }) =>
+      ipcRenderer.invoke('resume:sync-instructions-folder', params),
+    ensureFolder: (folderPath: string) => ipcRenderer.invoke('resume:ensure-folder', folderPath),
+    listDirs: (params?: { dirPath?: string; showHidden?: boolean }) =>
+      ipcRenderer.invoke('resume:list-dirs', params),
+    openFolderInExplorer: (folderPath: string) => ipcRenderer.invoke('resume:open-folder', folderPath),
+    copyFileToFolder: (params: { sourcePath: string; targetFolder: string }) =>
+      ipcRenderer.invoke('resume:copy-to-folder', params),
+    pickFiles: (options?: { multiple?: boolean; title?: string; fileKind?: 'documents' | 'word'; defaultPath?: string }) =>
+      ipcRenderer.invoke('resume:pick-files', options),
     exportResume: (req: any) => ipcRenderer.invoke('resume:export-resume', req),
     runAi: (req: any) => ipcRenderer.invoke('resume:run-ai', req),
     pullChatViewResponse: () => ipcRenderer.invoke('resume:pull-chatview'),

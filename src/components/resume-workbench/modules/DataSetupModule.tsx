@@ -8,13 +8,17 @@ import {
   Send,
   Download,
   Check,
+  CheckCircle2,
+  Pencil,
   Code2,
   ListTree,
+  ExternalLink,
 } from 'lucide-react'
 import { useResumeWorkbench } from '../ResumeWorkbenchContext'
 import type {
   MasterExperienceDataset,
   MasterSection,
+  ResumeTemplate,
   SourceDocument,
 } from '../../../../shared/resumeTypes'
 
@@ -23,7 +27,11 @@ export const DataSetupModule: React.FC = () => {
 
   const [sourcesOpen, setSourcesOpen] = useState<boolean>(true)
   const [compileOpen, setCompileOpen] = useState<boolean>(true)
+  const [templatesOpen, setTemplatesOpen] = useState<boolean>(true)
   const [masterView, setMasterView] = useState<'structured' | 'json'>('structured')
+
+  // Resume Template modal state (Word documents stored in templates.db)
+  const [editingTpl, setEditingTpl] = useState<ResumeTemplate | null>(null)
 
   // Compile & Enrich controls
   const [parseMode, setParseMode] = useState<'enrich' | 'compile'>('enrich')
@@ -84,25 +92,149 @@ export const DataSetupModule: React.FC = () => {
     if (!res?.success || res.canceled || !res.files.length) return
 
     const now = new Date().toISOString().slice(0, 16).replace('T', ' ')
-    const added: SourceDocument[] = res.files.map((f, idx) => ({
-      id: `SRC-${String(data.sources.length + idx + 1).padStart(2, '0')}`,
-      fileName: f.fileName,
-      filePath: f.filePath,
-      docType: f.fileName.toLowerCase().includes('skill')
-        ? 'Skills Inventory'
-        : f.fileName.toLowerCase().includes('project') || f.fileName.toLowerCase().includes('portfolio')
-          ? 'Project Portfolio'
-          : 'Resume',
-      version: 1,
-      active: true,
-      selectedForParse: true,
-      wordCount: f.wordCount,
-      uploadedAt: now,
-      extractedText: f.text,
-    }))
+    const added: SourceDocument[] = []
+    for (let idx = 0; idx < res.files.length; idx++) {
+      const f = res.files[idx]
+      let storedPath = f.filePath
+      if (data.config.sourcesFolder && window.electron?.resume?.copyFileToFolder) {
+        const copyRes = await window.electron.resume.copyFileToFolder({
+          sourcePath: f.filePath,
+          targetFolder: data.config.sourcesFolder,
+        })
+        if (copyRes?.success && copyRes.filePath) storedPath = copyRes.filePath
+      }
+      added.push({
+        id: `SRC-${String(data.sources.length + idx + 1).padStart(2, '0')}`,
+        fileName: f.fileName,
+        filePath: storedPath,
+        docType: f.fileName.toLowerCase().includes('skill')
+          ? 'Skills Inventory'
+          : f.fileName.toLowerCase().includes('project') || f.fileName.toLowerCase().includes('portfolio')
+            ? 'Project Portfolio'
+            : 'Resume',
+        version: 1,
+        active: true,
+        selectedForParse: true,
+        wordCount: f.wordCount,
+        uploadedAt: now,
+        extractedText: f.text,
+      })
+    }
 
     updateData((prev) => ({ ...prev, sources: [...prev.sources, ...added] }))
     notify(`Uploaded & parsed ${added.length} source document(s).`)
+  }
+
+  // -------- Resume Templates Handlers (Word documents backed by templates.db) --------
+  const pickWordTemplateFile = async (): Promise<{ fileName: string; fullPath: string; format: 'docx' | 'doc' } | null> => {
+    if (!window.electron?.resume?.pickFiles) {
+      notify('Word file picker requires the Electron desktop app.')
+      return null
+    }
+    const res = await window.electron.resume.pickFiles({
+      multiple: false,
+      fileKind: 'word',
+      defaultPath: data.config.templatesFolder || data.config.baseFolder || undefined,
+      title: 'Select Word Resume Template (.docx / .doc)',
+    })
+    if (!res?.success || res.canceled || !res.files.length) return null
+    const file = res.files[0]
+    let fullPath = file.filePath
+    let fileName = file.fileName
+    if (data.config.templatesFolder && window.electron?.resume?.copyFileToFolder) {
+      const copyRes = await window.electron.resume.copyFileToFolder({
+        sourcePath: file.filePath,
+        targetFolder: data.config.templatesFolder,
+      })
+      if (copyRes?.success && copyRes.filePath) {
+        fullPath = copyRes.filePath
+        fileName = copyRes.fileName || fileName
+      }
+    }
+    const format: 'docx' | 'doc' = file.ext === 'doc' ? 'doc' : 'docx'
+    return { fileName, fullPath, format }
+  }
+
+  const handleUploadTemplate = async () => {
+    const picked = await pickWordTemplateFile()
+    if (!picked) return
+    const defaultLogical = picked.fileName.replace(/\.(docx|doc)$/i, '').replace(/[_-]+/g, ' ').trim()
+    setEditingTpl({
+      id: `tpl-${Date.now()}`,
+      logicalName: defaultLogical || 'Word Resume Template',
+      fileName: picked.fileName,
+      fullPath: picked.fullPath,
+      active: data.templates.length === 0,
+      format: picked.format,
+      updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+    })
+  }
+
+  const openTemplateEditor = (tpl?: ResumeTemplate) => {
+    const base: ResumeTemplate = tpl || {
+      id: `tpl-${Date.now()}`,
+      logicalName: '',
+      fileName: '',
+      fullPath: '',
+      active: data.templates.length === 0,
+      format: 'docx',
+      updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+    }
+    setEditingTpl({ ...base })
+  }
+
+  const saveTemplateEditor = () => {
+    if (!editingTpl || !editingTpl.logicalName.trim()) {
+      notify('Logical Name is required.')
+      return
+    }
+    if (!editingTpl.fullPath.trim() && !editingTpl.fileName.trim()) {
+      notify('Select a Word document (.docx / .doc) file.')
+      return
+    }
+    const now = new Date().toISOString().slice(0, 16).replace('T', ' ')
+    const fullPath = editingTpl.fullPath.trim()
+    const fileName = editingTpl.fileName.trim() || fullPath.split(/[\\/]/).pop() || 'template.docx'
+    const format: 'docx' | 'doc' = fileName.toLowerCase().endsWith('.doc') ? 'doc' : 'docx'
+
+    updateData((prev) => {
+      const exists = prev.templates.some((t) => t.id === editingTpl.id)
+      const makeActive = editingTpl.active || prev.templates.length === 0
+      const updated: ResumeTemplate = {
+        id: editingTpl.id,
+        logicalName: editingTpl.logicalName.trim(),
+        fileName,
+        fullPath,
+        active: makeActive,
+        format,
+        updatedAt: now,
+      }
+      const nextList = exists
+        ? prev.templates.map((t) => (t.id === updated.id ? updated : makeActive ? { ...t, active: false } : t))
+        : [...prev.templates.map((t) => (makeActive ? { ...t, active: false } : t)), updated]
+      return { ...prev, templates: nextList }
+    })
+    setEditingTpl(null)
+    notify(`Saved Word template "${editingTpl.logicalName.trim()}" to templates.db.`)
+  }
+
+  const setActiveTemplate = (id: string) => {
+    updateData((prev) => ({
+      ...prev,
+      templates: prev.templates.map((t) => ({ ...t, active: t.id === id })),
+    }))
+    notify('Updated active Word template in templates.db.')
+  }
+
+  const deleteTemplate = (id: string) => {
+    updateData((prev) => {
+      const next = prev.templates.filter((t) => t.id !== id)
+      if (next.length && !next.some((t) => t.active)) {
+        next[0] = { ...next[0], active: true }
+      }
+      return { ...prev, templates: next }
+    })
+    notify('Removed template from templates.db.')
   }
 
   const handleSavePastedSource = () => {
@@ -141,22 +273,22 @@ export const DataSetupModule: React.FC = () => {
       const cur = prev.masterDataset
       const nextCollections: MasterSection[] = Array.isArray(parsed.collections)
         ? parsed.collections.map((c: any, idx: number) => ({
-            id: c.id || `col-${Date.now()}-${idx}`,
-            key: c.key || String(c.title || `section_${idx}`).toLowerCase().replace(/[^a-z0-9]+/g, '_'),
-            title: c.title || `Section ${idx + 1}`,
-            description: c.description || '',
-            items: Array.isArray(c.items)
-              ? c.items.map((it: any, i2: number) => ({
-                  id: it.id || `item-${Date.now()}-${idx}-${i2}`,
-                  title: it.title || it.role || it.name || 'Untitled Entry',
-                  subtitle: it.subtitle || it.company || '',
-                  period: it.period || it.dates || '',
-                  summary: it.summary || '',
-                  bullets: Array.isArray(it.bullets) ? it.bullets : [],
-                  tags: Array.isArray(it.tags) ? it.tags : [],
-                }))
-              : [],
-          }))
+          id: c.id || `col-${Date.now()}-${idx}`,
+          key: c.key || String(c.title || `section_${idx}`).toLowerCase().replace(/[^a-z0-9]+/g, '_'),
+          title: c.title || `Section ${idx + 1}`,
+          description: c.description || '',
+          items: Array.isArray(c.items)
+            ? c.items.map((it: any, i2: number) => ({
+              id: it.id || `item-${Date.now()}-${idx}-${i2}`,
+              title: it.title || it.role || it.name || 'Untitled Entry',
+              subtitle: it.subtitle || it.company || '',
+              period: it.period || it.dates || '',
+              summary: it.summary || '',
+              bullets: Array.isArray(it.bullets) ? it.bullets : [],
+              tags: Array.isArray(it.tags) ? it.tags : [],
+            }))
+            : [],
+        }))
         : cur.collections
 
       const merged: MasterExperienceDataset = {
@@ -300,7 +432,7 @@ export const DataSetupModule: React.FC = () => {
         ...prev,
         masterDataset: { ...prev.masterDataset, ...parsed },
       }))
-      notify('Saved MongoDB Master Dataset JSON document.')
+      notify('Saved NoSQL Master Dataset JSON document.')
     } catch (err: any) {
       setJsonEditorError(err?.message || 'Invalid JSON syntax')
     }
@@ -324,6 +456,11 @@ export const DataSetupModule: React.FC = () => {
           <a href="#rw-sec-master" className="rw-step-pill" style={{ textDecoration: 'none' }}>
             <span className="rw-step-num is-emerald">3</span>
             <span>Master Dataset ({data.masterDataset.collections.length} sections)</span>
+          </a>
+          <span className="rw-muted">→</span>
+          <a href="#rw-sec-templates" className="rw-step-pill" style={{ textDecoration: 'none' }}>
+            <span className="rw-step-num is-amber">4</span>
+            <span>Resume Templates ({data.templates.length})</span>
           </a>
         </div>
         <button type="button" className="rw-btn rw-btn-focus-toggle" onClick={toggleFocusMaster}>
@@ -445,7 +582,7 @@ export const DataSetupModule: React.FC = () => {
           <div className="rw-section-title-row">
             <span className="rw-step-num is-violet">2</span>
             <h2 className="rw-section-title">Compile & Enrich Dataset with Prompts</h2>
-            <span className="rw-badge rw-badge-violet">Flexible MongoDB Extraction</span>
+            <span className="rw-badge rw-badge-violet">Flexible NoSQL Extraction</span>
           </div>
           <div className="rw-section-actions">
             <button
@@ -579,10 +716,8 @@ export const DataSetupModule: React.FC = () => {
           <div className="rw-section-title-row">
             <span className="rw-step-num is-emerald">3</span>
             <h2 className="rw-section-title">Master Experience Dataset</h2>
-            <span className="rw-badge rw-badge-blue">
-              {storageStatus.backend === 'mongodb' && storageStatus.connected
-                ? `MongoDB · ${storageStatus.dbName}.master_experience`
-                : 'Local JSON · master_experience'}
+            <span className="rw-badge rw-badge-blue" title={storageStatus.dbFolder || ''}>
+              NeDB · master_experience.db
             </span>
             <span
               className={`rw-badge ${data.masterDataset.readyForResumes ? 'rw-badge-emerald' : 'rw-badge-amber'}`}
@@ -606,7 +741,7 @@ export const DataSetupModule: React.FC = () => {
                 onClick={() => setMasterView('json')}
               >
                 <Code2 size={12} style={{ verticalAlign: -2, marginRight: 4 }} />
-                MongoDB JSON
+                NoSQL JSON
               </button>
             </div>
             <button type="button" className="rw-btn" onClick={() => setNewSecOpen(true)}>
@@ -806,19 +941,19 @@ export const DataSetupModule: React.FC = () => {
                               collections: prev.masterDataset.collections.map((c) =>
                                 c.id === col.id
                                   ? {
-                                      ...c,
-                                      items: [
-                                        ...c.items,
-                                        {
-                                          id: `it-${Date.now()}`,
-                                          title: 'New Entry',
-                                          subtitle: '',
-                                          period: '',
-                                          bullets: [''],
-                                          tags: [],
-                                        },
-                                      ],
-                                    }
+                                    ...c,
+                                    items: [
+                                      ...c.items,
+                                      {
+                                        id: `it-${Date.now()}`,
+                                        title: 'New Entry',
+                                        subtitle: '',
+                                        period: '',
+                                        bullets: [''],
+                                        tags: [],
+                                      },
+                                    ],
+                                  }
                                   : c
                               ),
                             },
@@ -870,11 +1005,11 @@ export const DataSetupModule: React.FC = () => {
                                   collections: prev.masterDataset.collections.map((c) =>
                                     c.id === col.id
                                       ? {
-                                          ...c,
-                                          items: c.items.map((it) =>
-                                            it.id === item.id ? { ...it, title: e.target.value } : it
-                                          ),
-                                        }
+                                        ...c,
+                                        items: c.items.map((it) =>
+                                          it.id === item.id ? { ...it, title: e.target.value } : it
+                                        ),
+                                      }
                                       : c
                                   ),
                                 },
@@ -893,11 +1028,11 @@ export const DataSetupModule: React.FC = () => {
                                   collections: prev.masterDataset.collections.map((c) =>
                                     c.id === col.id
                                       ? {
-                                          ...c,
-                                          items: c.items.map((it) =>
-                                            it.id === item.id ? { ...it, subtitle: e.target.value } : it
-                                          ),
-                                        }
+                                        ...c,
+                                        items: c.items.map((it) =>
+                                          it.id === item.id ? { ...it, subtitle: e.target.value } : it
+                                        ),
+                                      }
                                       : c
                                   ),
                                 },
@@ -917,11 +1052,11 @@ export const DataSetupModule: React.FC = () => {
                                     collections: prev.masterDataset.collections.map((c) =>
                                       c.id === col.id
                                         ? {
-                                            ...c,
-                                            items: c.items.map((it) =>
-                                              it.id === item.id ? { ...it, period: e.target.value } : it
-                                            ),
-                                          }
+                                          ...c,
+                                          items: c.items.map((it) =>
+                                            it.id === item.id ? { ...it, period: e.target.value } : it
+                                          ),
+                                        }
                                         : c
                                     ),
                                   },
@@ -962,13 +1097,13 @@ export const DataSetupModule: React.FC = () => {
                                 collections: prev.masterDataset.collections.map((c) =>
                                   c.id === col.id
                                     ? {
-                                        ...c,
-                                        items: c.items.map((it) =>
-                                          it.id === item.id
-                                            ? { ...it, bullets: e.target.value.split('\n') }
-                                            : it
-                                        ),
-                                      }
+                                      ...c,
+                                      items: c.items.map((it) =>
+                                        it.id === item.id
+                                          ? { ...it, bullets: e.target.value.split('\n') }
+                                          : it
+                                      ),
+                                    }
                                     : c
                                 ),
                               },
@@ -991,6 +1126,196 @@ export const DataSetupModule: React.FC = () => {
           )}
         </div>
       </section>
+
+      {/* SECTION 4: Resume Templates (Word Documents backed by templates.db) */}
+      <section id="rw-sec-templates" className="rw-section rw-zone-track">
+        <div className="rw-section-head">
+          <div className="rw-section-title-row">
+            <span className="rw-step-num is-amber">4</span>
+            <h2 className="rw-section-title">Resume Templates (Word .docx)</h2>
+            <span className="rw-badge rw-badge-blue">NeDB · templates.db</span>
+            {data.templates.find((t) => t.active) && (
+              <span className="rw-badge rw-badge-emerald">
+                Active: {data.templates.find((t) => t.active)?.logicalName}
+              </span>
+            )}
+          </div>
+          <div className="rw-section-actions">
+            {data.config.templatesFolder && (
+              <button
+                type="button"
+                className="rw-btn"
+                onClick={() => window.electron?.resume?.openFolderInExplorer?.(data.config.templatesFolder)}
+                title={data.config.templatesFolder}
+              >
+                <ExternalLink size={13} />
+                <span>Open Folder</span>
+              </button>
+            )}
+            <button type="button" className="rw-btn rw-btn-primary" onClick={handleUploadTemplate}>
+              <Upload size={13} />
+              <span>Add Word Template</span>
+            </button>
+            <button
+              type="button"
+              className="rw-btn rw-btn-toggle"
+              onClick={() => setTemplatesOpen((v) => !v)}
+            >
+              {templatesOpen ? 'Collapse ▴' : 'Expand ▾'}
+            </button>
+          </div>
+        </div>
+
+        {!templatesOpen ? (
+          <div className="rw-section-summary">
+            <div>
+              <strong>Active Word Template:</strong>{' '}
+              {data.templates.find((t) => t.active)?.logicalName || 'None set'} ({data.templates.length} total)
+            </div>
+            <button type="button" className="rw-btn" onClick={() => setTemplatesOpen(true)}>
+              Show Templates
+            </button>
+          </div>
+        ) : (
+          <div className="rw-section-body">
+            {data.config.templatesFolder && (
+              <div className="rw-muted">
+                Templates storage folder: <span className="rw-mono">{data.config.templatesFolder}</span>
+              </div>
+            )}
+            {data.templates.length === 0 ? (
+              <div className="rw-card rw-muted">
+                No Word resume templates registered in <span className="rw-mono">templates.db</span> yet. Click{' '}
+                <strong>Add Word Template</strong> to pick a <span className="rw-mono">.docx</span> file and assign it a Logical Name.
+              </div>
+            ) : (
+              <table className="rw-table">
+                <thead>
+                  <tr>
+                    <th>Logical Name</th>
+                    <th>File Name</th>
+                    <th>Full Path</th>
+                    <th>Updated</th>
+                    <th style={{ width: 195 }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.templates.map((tpl) => (
+                    <tr key={tpl.id} className={tpl.active ? 'is-selected' : ''}>
+                      <td>
+                        <strong>{tpl.logicalName}</strong>{' '}
+                        {tpl.active && <span className="rw-badge rw-badge-emerald">Active</span>}
+                      </td>
+                      <td className="rw-mono">{tpl.fileName}</td>
+                      <td className="rw-mono rw-muted" style={{ wordBreak: 'break-all', fontSize: 11.5 }}>
+                        {tpl.fullPath || '—'}
+                      </td>
+                      <td className="rw-muted">{tpl.updatedAt}</td>
+                      <td>
+                        <div className="rw-row">
+                          {!tpl.active && (
+                            <button type="button" className="rw-btn rw-btn-sm" onClick={() => setActiveTemplate(tpl.id)}>
+                              <CheckCircle2 size={12} />
+                              <span>Set Active</span>
+                            </button>
+                          )}
+                          <button type="button" className="rw-btn rw-btn-sm" onClick={() => openTemplateEditor(tpl)}>
+                            <Pencil size={12} />
+                          </button>
+                          <button type="button" className="rw-btn rw-btn-sm rw-btn-danger" onClick={() => deleteTemplate(tpl.id)}>
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Word Template Edit / Add Modal */}
+      {editingTpl && (
+        <div className="rw-modal-overlay" onClick={() => setEditingTpl(null)}>
+          <div className="rw-modal" style={{ maxWidth: 600 }} onClick={(e) => e.stopPropagation()}>
+            <div className="rw-modal-head">
+              <strong>{editingTpl.logicalName ? `Word Template: ${editingTpl.logicalName}` : 'Add Word Resume Template'}</strong>
+              <button type="button" className="rw-btn rw-btn-sm" onClick={() => setEditingTpl(null)}>Close</button>
+            </div>
+            <div className="rw-modal-body">
+              <div className="rw-field">
+                <label>Logical Name</label>
+                <input
+                  className="rw-input"
+                  value={editingTpl.logicalName}
+                  onChange={(e) => setEditingTpl({ ...editingTpl, logicalName: e.target.value })}
+                  placeholder="e.g., Executive Architecture Resume"
+                />
+              </div>
+              <div className="rw-field">
+                <label>Word File Name (.docx / .doc)</label>
+                <div className="rw-row" style={{ flexWrap: 'nowrap' }}>
+                  <input
+                    className="rw-input rw-mono"
+                    value={editingTpl.fileName}
+                    onChange={(e) => setEditingTpl({ ...editingTpl, fileName: e.target.value })}
+                    placeholder="Resume_Template.docx"
+                  />
+                  <button
+                    type="button"
+                    className="rw-btn"
+                    onClick={async () => {
+                      const picked = await pickWordTemplateFile()
+                      if (!picked) return
+                      setEditingTpl((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              fileName: picked.fileName,
+                              fullPath: picked.fullPath,
+                              format: picked.format,
+                              logicalName:
+                                prev.logicalName ||
+                                picked.fileName.replace(/\.(docx|doc)$/i, '').replace(/[_-]+/g, ' ').trim(),
+                            }
+                          : prev
+                      )
+                    }}
+                  >
+                    <Upload size={13} />
+                    <span>Browse Word File…</span>
+                  </button>
+                </div>
+              </div>
+              <div className="rw-field">
+                <label>Full Path (stored in templates.db)</label>
+                <input
+                  className="rw-input rw-mono"
+                  value={editingTpl.fullPath}
+                  onChange={(e) => setEditingTpl({ ...editingTpl, fullPath: e.target.value })}
+                  placeholder="/path/to/resumetemplates/Resume_Template.docx"
+                />
+              </div>
+              <label className="rw-row" style={{ cursor: 'pointer', fontSize: 12.5, fontWeight: 600 }}>
+                <input
+                  type="checkbox"
+                  checked={editingTpl.active}
+                  onChange={(e) => setEditingTpl({ ...editingTpl, active: e.target.checked })}
+                />
+                <span>Set as Active Resume Template</span>
+              </label>
+            </div>
+            <div className="rw-modal-foot">
+              <button type="button" className="rw-btn" onClick={() => setEditingTpl(null)}>Cancel</button>
+              <button type="button" className="rw-btn rw-btn-primary" onClick={saveTemplateEditor}>
+                Save to templates.db
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Source Document Preview / Edit Modal */}
       {inspectDoc && (
@@ -1081,7 +1406,7 @@ export const DataSetupModule: React.FC = () => {
         <div className="rw-modal-overlay" onClick={() => setNewSecOpen(false)}>
           <div className="rw-modal" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
             <div className="rw-modal-head">
-              <strong>Add Flexible MongoDB Section</strong>
+              <strong>Add Flexible NoSQL Section</strong>
               <button type="button" className="rw-btn rw-btn-sm" onClick={() => setNewSecOpen(false)}>Close</button>
             </div>
             <div className="rw-modal-body">
@@ -1095,7 +1420,7 @@ export const DataSetupModule: React.FC = () => {
                 />
               </div>
               <div className="rw-field">
-                <label>MongoDB Field Key (optional)</label>
+                <label>NoSQL Field Key (optional)</label>
                 <input
                   className="rw-input rw-mono"
                   value={newSecKey}
